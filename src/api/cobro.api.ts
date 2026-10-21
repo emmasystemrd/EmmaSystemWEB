@@ -1,8 +1,8 @@
 import apiClient from './client';
 
-// ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
 // DTOs
-// ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
 
 export interface CobroListadoDto {
   idcobro: number;
@@ -56,6 +56,22 @@ export interface CobroSaveDto {
   detalles: DetalleCobroSaveDto[];
 }
 
+export interface AvanceClienteSaveDto {
+  codigo: string;
+  fecha: string;
+  idcliente: number;
+  efectivo: number;
+  cheque: number;
+  banco_Ck: number | null;
+  num_Ck: string;
+  transferencia: number;
+  banco_Transf: number | null;
+  ref_Transf: string;
+  tarjeta: number;
+  tipo_Tarjeta: number | null;
+  ref_Tarjeta: string;
+}
+
 export interface DetalleCobroDto {
   iddetalle: number;
   iddocumento: number;
@@ -80,9 +96,9 @@ export interface DetalleCobroDto {
   monto: number;
 }
 
-// ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
 // API CLIENT
-// ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
 
 export const cobroApi = {
   // ═══ COBROS NORMALES ═══
@@ -147,10 +163,10 @@ export const cobroApi = {
     return apiClient.get<CobroListadoDto[]>(`/cobros/avances/buscar?${query.toString()}`);
   },
 
-  createAvance: (data: any) =>
+  createAvance: (data: AvanceClienteSaveDto) =>
     apiClient.post<number>('/cobros/avances', data),
 
-  updateAvance: (id: number, data: any) =>
+  updateAvance: (id: number, data: AvanceClienteSaveDto) =>
     apiClient.put(`/cobros/avances/${id}`, data),
 
   // ═══ DETALLES Y DOCUMENTOS ═══
@@ -159,7 +175,6 @@ export const cobroApi = {
       `/cobros/${idCobro}/detalles?idCliente=${idCliente}&fecha=${encodeURIComponent(fecha)}`
     ),
 
-  // ✅ MÉTODO CLAVE: Obtener ID de documento por NCF
   getIdDocumento: (tipo: string, noFactura: string) =>
     apiClient.get<number>(
       `/cobros/documento?tipo=${encodeURIComponent(tipo)}&noFactura=${encodeURIComponent(noFactura)}`
@@ -170,5 +185,4 @@ export const cobroApi = {
     apiClient.get(
       `/cobros/reporte?fecha1=${encodeURIComponent(fecha1)}&fecha2=${encodeURIComponent(fecha2)}&idUsuario=${idUsuario}`
     ),
-    
 };

@@ -159,12 +159,13 @@ const NAV_MODULES: NavModule[] = [
       </svg>
     ),
     items: [
-      { label: 'Tutores', path: '/educacion/tutores' },
+      { label: 'Tutores', path: '/clientes' },
       { label: 'Estudiantes', path: '/educacion/estudiantes' },
+      { label: 'Listado de Estudiantes', path: '/educacion/listado-estudiantes' },
       { label: 'Cursos', path: '/cursos' },
       { label: 'Inscripciones', path: '/educacion/inscripciones' },
       { label: 'Asistencias', path: '/educacion/asistencias' },
-      { label: 'Listado de Estudiantes', path: '/educacion/listado-estudiantes' },
+      { label: 'Calificar', path: '/educacion/calificar' },
 //      { label: 'Control de Asistencias', path: '/educacion/asistencias/reporte' },
 //      { label: 'Generar Facturas', path: '/educacion/generar-facturas' },
     ],

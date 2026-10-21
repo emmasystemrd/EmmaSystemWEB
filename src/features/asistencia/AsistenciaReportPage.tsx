@@ -1,286 +1,756 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { asistenciaApi, type AsistenciaFormularioDto } from '../../api/asistencia.api';
+import { useNavigate } from 'react-router-dom';
+import { asistenciaApi, type AsistenciaMatrixDto } from '../../api/asistencia.api';
+import { cursoApi, type CursoListadoDto } from '../../api/curso.api';
+import { empleadoApi, type InstructorDto } from '../../api/empleado.api';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 
-export default function AsistenciaFormularioPage() {
-  const { idCurso, idInstructor, fecha } = useParams();
-  const navigate = useNavigate();
-  const [data, setData] = useState<AsistenciaFormularioDto | null>(null);
-  const [loading, setLoading] = useState(true);
+const DIAS = Array.from({ length: 31 }, (_, i) => i + 1);
+const LETRAS = ['P', 'A', 'E', 'T', 'M', 'N'] as const;
 
-  useEffect(() => {
-    const cargarDatos = async () => {
-      try {
-        const fecha1 = new Date(fecha!);
-        const fecha2 = new Date(fecha1);
-        fecha2.setMonth(fecha2.getMonth() + 1);
-        
-        const { data } = await asistenciaApi.getAsistenciaSemanal({
-          fecha1: fecha1.toISOString().split('T')[0],
-          fecha2: fecha2.toISOString().split('T')[0],
-          idCurso: parseInt(idCurso!),
-          idDetalleCurso: null,
-          idInstructor: parseInt(idInstructor!),
-        });
-        
-        setData(data);
-      } catch (err) {
-        console.error('Error cargando formulario:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    cargarDatos();
-  }, [idCurso, idInstructor, fecha]);
+type Letra = typeof LETRAS[number];
+type Conteo = Record<Letra, number> & { total: number };
 
-  // ═══ FUNCIÓN PARA EXPORTAR A EXCEL ═══
-  // ═══ FUNCIÓN PARA EXPORTAR A EXCEL ═══
-const exportarAExcel = () => {
-  if (!data) return;
+const conteoInicial = (): Conteo => ({
+    P: 0,
+    A: 0,
+    E: 0,
+    T: 0,
+    M: 0,
+    N: 0,
+    total: 0
+});
 
-  // Crear workbook
-  const wb = XLSX.utils.book_new();
-  
-  // Preparar datos para Excel (solo estudiantes)
-  const excelData = data.estudiantes.map(est => ({
-    'No.': est.no,
-    'ALUMNO': est.alumno,
-    'EDAD': est.edad,
-    'GENERO': est.genero,
-    'Semana 1': est.s1_P,
-    'Semana 2': est.s2_P,
-    'Semana 3': est.s3_P,
-    'Semana 4': est.s4_P,
-    'Semana 5': est.s5_P,
-    'TOTAL': est.total_P
-  }));
-
-  // Crear worksheet con datos de estudiantes
-  const ws = XLSX.utils.json_to_sheet(excelData);
-  
-  // Agregar fila de totales manualmente
-  const totalRow = [
-    '', // No. vacío
-    'TOTALES:',
-    '', // EDAD vacío
-    '', // GENERO vacío
-    data.estudiantes.reduce((sum, e) => sum + e.s1_P, 0),
-    data.estudiantes.reduce((sum, e) => sum + e.s2_P, 0),
-    data.estudiantes.reduce((sum, e) => sum + e.s3_P, 0),
-    data.estudiantes.reduce((sum, e) => sum + e.s4_P, 0),
-    data.estudiantes.reduce((sum, e) => sum + e.s5_P, 0),
-    data.estudiantes.reduce((sum, e) => sum + e.total_P, 0)
-  ];
-  
-  XLSX.utils.sheet_add_aoa(ws, [totalRow], { origin: -1 });
-  
-  // Configurar anchos de columnas
-  ws['!cols'] = [
-    { wch: 5 },  // No.
-    { wch: 40 }, // Alumno
-    { wch: 5 },  // Edad
-    { wch: 8 },  // Genero
-    { wch: 10 }, // Semana 1
-    { wch: 10 }, // Semana 2
-    { wch: 10 }, // Semana 3
-    { wch: 10 }, // Semana 4
-    { wch: 10 }, // Semana 5
-    { wch: 10 }  // Total
-  ];
-
-  // Agregar worksheet al workbook
-  XLSX.utils.book_append_sheet(wb, ws, 'Asistencia');
-
-  // Generar nombre del archivo
-  const nombreArchivo = `Asistencia_${data.disciplina.replace(/\s+/g, '_')}_${data.mes}_${data.año}.xlsx`;
-
-  // Guardar archivo
-  const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  saveAs(blob, nombreArchivo);
+const getDia = (row: AsistenciaMatrixDto, dia: number): string => {
+    const value = (row as any)[`dia_${dia}`];
+    return value ? String(value).trim().toUpperCase() : '';
 };
 
-  if (loading) {
-    return <div className="p-12 text-center">Cargando...</div>;
-  }
+const contarValores = (valores: string[]): Conteo => {
+    const conteo = conteoInicial();
 
-  if (!data) {
-    return <div className="p-12 text-center">No hay datos disponibles</div>;
-  }
-
-  return (
-    <div className="min-h-screen bg-white p-8">
-      <div className="max-w-7xl mx-auto">
-        {/* Botones de acción */}
-        <div className="mb-4 no-print flex gap-2">
-          <button
-            onClick={exportarAExcel}
-            className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2 shadow-sm"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
-            📊 Exportar Excel
-          </button>
-          
-          <button
-            onClick={() => window.print()}
-            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2 shadow-sm"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-            </svg>
-            🖨️ Imprimir PDF
-          </button>
-          
-          <button
-            onClick={() => navigate(-1)}
-            className="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 flex items-center gap-2 shadow-sm"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-            </svg>
-            ← Volver
-          </button>
-        </div>
-
-        {/* Formulario */}
-        <div className="border-2 border-black p-6" id="formulario-asistencia">
-          {/* Header */}
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-4">
-              {data.logoBase64 && (
-                <img src={data.logoBase64} alt="Logo" className="w-24 h-24 object-contain" />
-              )}
-              <div>
-                <h1 className="text-xl font-bold">FORMULARIO DE ASISTENCIA FONDO FORMACION Y DIFUSION</h1>
-                <p className="text-sm">INSTITUCION: {data.institucion}</p>
-              </div>
-            </div>
-            {data.logoBase64 && (
-              <div className="w-24 h-24 flex items-center justify-center">
-                <img 
-                  src="https://fondoformacion.gob.do/wp-content/uploads/2020/01/logo-fondo-formacion.png" 
-                  alt="Fondo Formacion" 
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Info del curso */}
-          <div className="grid grid-cols-2 gap-4 mb-6 text-sm">
-            <div>
-              <p><strong>Disciplina:</strong> {data.disciplina}</p>
-              <p><strong>DÍA/S:</strong> {data.dias}</p>
-              <p><strong>MES:</strong> {data.mes}</p>
-            </div>
-            <div>
-              <p><strong>Docente:</strong> {data.docente}</p>
-              <p><strong>HORARIO DE CLASES:</strong> {data.horario}</p>
-              <p><strong>AÑO:</strong> {data.año}</p>
-            </div>
-          </div>
-
-          {/* Tabla */}
-          <table className="w-full border-collapse border-2 border-black text-xs">
-            <thead>
-              <tr className="bg-blue-100">
-                <th rowSpan={2} className="border-2 border-black px-2 py-1">No.</th>
-                <th rowSpan={2} className="border-2 border-black px-2 py-1">ALUMNO</th>
-                <th rowSpan={2} className="border-2 border-black px-2 py-1">EDAD</th>
-                <th colSpan={2} className="border-2 border-black px-2 py-1">GENERO</th>
-                <th colSpan={5} className="border-2 border-black px-2 py-1">ASISTENCIA (SEMANAL)</th>
-                <th rowSpan={2} className="border-2 border-black px-2 py-1">Total</th>
-              </tr>
-              <tr className="bg-blue-100">
-                <th className="border-2 border-black px-2 py-1">M</th>
-                <th className="border-2 border-black px-2 py-1">F</th>
-                {data.fechasSemanas.map((fechaSemana, idx) => (
-                  <th key={idx} className="border-2 border-black px-2 py-1 text-center">
-                    {idx + 1}ra.<br />{fechaSemana}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.estudiantes.map((est, idx) => (
-                <tr key={idx}>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.no}</td>
-                  <td className="border-2 border-black px-2 py-1">{est.alumno}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.edad}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.genero === 'M' ? 'X' : ''}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.genero === 'F' ? 'X' : ''}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.s1_P}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.s2_P}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.s3_P}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.s4_P}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center">{est.s5_P}</td>
-                  <td className="border-2 border-black px-2 py-1 text-center font-bold">{est.total_P}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="bg-gray-100 font-bold">
-                <td colSpan={4} className="border-2 border-black px-2 py-1 text-right">TOTALES:</td>
-                <td className="border-2 border-black px-2 py-1"></td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.s1_P, 0)}
-                </td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.s2_P, 0)}
-                </td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.s3_P, 0)}
-                </td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.s4_P, 0)}
-                </td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.s5_P, 0)}
-                </td>
-                <td className="border-2 border-black px-2 py-1 text-center">
-                  {data.estudiantes.reduce((sum, e) => sum + e.total_P, 0)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-
-          {/* Firmas */}
-          <div className="mt-12 grid grid-cols-2 gap-8 text-center text-sm">
-            <div>
-              <div className="border-t-2 border-black pt-2 mt-16">
-                <p>Firma Coordinador(a)/ Monitor</p>
-              </div>
-            </div>
-            <div>
-              <div className="border-t-2 border-black pt-2 mt-16">
-                <p>Firma Docente</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Estilos de impresión */}
-      <style>{`
-        @media print {
-          .no-print {
-            display: none;
-          }
-          body {
-            margin: 0;
-            padding: 0;
-          }
-          @page {
-            size: landscape;
-            margin: 1cm;
-          }
+    valores.forEach(valor => {
+        if ((LETRAS as readonly string[]).includes(valor)) {
+            conteo[valor as Letra]++;
+            conteo.total++;
         }
-      `}</style>
-    </div>
-  );
+    });
+
+    return conteo;
+};
+
+export default function AsistenciaReportPage() {
+    const navigate = useNavigate();
+
+    const [fecha1, setFecha1] = useState(() => {
+        const d = new Date();
+        d.setDate(1);
+        return d.toISOString().split('T')[0];
+    });
+
+    const [fecha2, setFecha2] = useState(
+        () => new Date().toISOString().split('T')[0]
+    );
+
+    const [idCurso, setIdCurso] = useState<number>(0);
+    const [idInstructor, setIdInstructor] = useState<number>(0);
+
+    const [reporte, setReporte] = useState<AsistenciaMatrixDto[]>([]);
+    const [cursos, setCursos] = useState<CursoListadoDto[]>([]);
+    const [instructores, setInstructores] = useState<InstructorDto[]>([]);
+
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        const cargarSelects = async () => {
+            try {
+                const [cursosRes, instructoresRes] = await Promise.all([
+                    cursoApi.getAll(),
+                    empleadoApi.getInstructores()
+                ]);
+
+                setCursos(cursosRes.data);
+                setInstructores(instructoresRes.data);
+            } catch (err) {
+                console.error('Error cargando selects:', err);
+            }
+        };
+
+        cargarSelects();
+    }, []);
+
+    const handleGenerarReporte = async () => {
+        if (idCurso <= 0 || idInstructor <= 0) {
+            setError('⚠️ Debes seleccionar un curso y un instructor');
+            return;
+        }
+
+        setLoading(true);
+        setError('');
+
+        try {
+            const { data } = await asistenciaApi.getMatrix({
+                fecha1,
+                fecha2,
+                idCurso,
+                idDetalleCurso: null,
+                idInstructor,
+            });
+
+            setReporte(data);
+
+            if (data.length === 0) {
+                setError(
+                    'No se encontraron registros de asistencia con los filtros seleccionados.'
+                );
+            }
+        } catch (err: any) {
+            setError(
+                err.response?.data?.message ||
+                'Error al generar el reporte'
+            );
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    /*
+     * ============================================================
+     * DÍAS QUE REALMENTE TIENEN ASISTENCIA
+     * ============================================================
+     */
+    const diasConAsistencia = DIAS.filter(dia =>
+        reporte.some(r => getDia(r, dia) !== '')
+    );
+
+    /*
+     * ============================================================
+     * TOTALES POR ESTUDIANTE
+     * ============================================================
+     */
+    const totalesFilas = reporte.map(r =>
+        contarValores(DIAS.map(dia => getDia(r, dia)))
+    );
+
+    /*
+     * ============================================================
+     * TOTALES POR DÍA
+     * ============================================================
+     */
+    const totalesDias = DIAS.map(dia =>
+        contarValores(reporte.map(r => getDia(r, dia)))
+    );
+
+    /*
+     * ============================================================
+     * TOTAL GENERAL DE ASISTENCIAS
+     * ============================================================
+     */
+    const totalGeneral = contarValores(
+        reporte.flatMap(r =>
+            DIAS.map(dia => getDia(r, dia))
+        )
+    );
+
+    /*
+     * ============================================================
+     * TOTALES POR SEXO
+     * ============================================================
+     */
+    const totalMasculino = reporte.filter(
+        r => String(r.sexo || '').trim().toUpperCase() === 'M'
+    ).length;
+
+    const totalFemenino = reporte.filter(
+        r => String(r.sexo || '').trim().toUpperCase() === 'F'
+    ).length;
+
+    const totalEstudiantes = reporte.length;
+
+    /*
+     * ============================================================
+     * EXPORTAR A EXCEL
+     * ============================================================
+     */
+    const exportarAExcel = () => {
+        if (reporte.length === 0) return;
+
+        const wb = XLSX.utils.book_new();
+
+        const excelData: any[] = reporte.map((r, idx) => {
+            const row: any = {
+                Estudiante: r.estudiante,
+                Sexo: r.sexo === 'M' ? 'Masculino' : 'Femenino',
+                Edad: r.edad,
+                Teléfono: r.telefono
+            };
+
+            /*
+             * Solo exportar días que tienen asistencia
+             */
+            diasConAsistencia.forEach(dia => {
+                row[`Día ${dia}`] = getDia(r, dia) || '';
+            });
+
+            const conteo = totalesFilas[idx];
+
+            LETRAS.forEach(letra => {
+                row[letra] = conteo[letra];
+            });
+
+            row.Total = conteo.total;
+
+            return row;
+        });
+
+        /*
+         * ========================================================
+         * FILA TOTAL GENERAL
+         * ========================================================
+         */
+        const filaTotalGeneral: any = {
+            Estudiante: 'TOTAL GENERAL',
+            Sexo: '',
+            Edad: '',
+            Teléfono: ''
+        };
+
+        diasConAsistencia.forEach(dia => {
+            const idx = DIAS.findIndex(d => d === dia);
+
+            filaTotalGeneral[`Día ${dia}`] =
+                totalesDias[idx].total;
+        });
+
+        LETRAS.forEach(letra => {
+            filaTotalGeneral[letra] = totalGeneral[letra];
+        });
+
+        filaTotalGeneral.Total = totalGeneral.total;
+
+        excelData.push(filaTotalGeneral);
+
+        /*
+         * ========================================================
+         * FILAS DE TOTALES POR TIPO DE ASISTENCIA
+         * ========================================================
+         */
+        LETRAS.forEach(letra => {
+            const fila: any = {
+                Estudiante: `TOTAL ${letra}`,
+                Sexo: '',
+                Edad: '',
+                Teléfono: ''
+            };
+
+            diasConAsistencia.forEach(dia => {
+                const idx = DIAS.findIndex(d => d === dia);
+
+                fila[`Día ${dia}`] =
+                    totalesDias[idx][letra];
+            });
+
+            LETRAS.forEach(l => {
+                fila[l] =
+                    l === letra
+                        ? totalGeneral[letra]
+                        : '';
+            });
+
+            fila.Total = totalGeneral[letra];
+
+            excelData.push(fila);
+        });
+
+        /*
+         * ========================================================
+         * TOTALES POR SEXO
+         * ========================================================
+         */
+        excelData.push({
+            Estudiante: 'MASCULINO',
+            Sexo: '',
+            Edad: '',
+            Teléfono: '',
+            Total: totalMasculino
+        });
+
+        excelData.push({
+            Estudiante: 'FEMENINO',
+            Sexo: '',
+            Edad: '',
+            Teléfono: '',
+            Total: totalFemenino
+        });
+
+        excelData.push({
+            Estudiante: 'TOTAL ESTUDIANTES',
+            Sexo: '',
+            Edad: '',
+            Teléfono: '',
+            Total: totalEstudiantes
+        });
+
+        const ws = XLSX.utils.json_to_sheet(excelData);
+
+        XLSX.utils.book_append_sheet(
+            wb,
+            ws,
+            'Reporte Asistencia'
+        );
+
+        const buf = XLSX.write(wb, {
+            bookType: 'xlsx',
+            type: 'array'
+        });
+
+        saveAs(
+            new Blob([buf], {
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            }),
+            `Reporte_Asistencia_${fecha1}_${fecha2}.xlsx`
+        );
+    };
+
+    return (
+        <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 py-4 px-3">
+            <div className="max-w-[98%] mx-auto space-y-4">
+
+                {/* =====================================================
+                    ENCABEZADO
+                ====================================================== */}
+                <div className="bg-gradient-to-r from-emerald-800 to-emerald-700 rounded-xl shadow-md overflow-hidden">
+                    <div className="px-6 py-4 flex justify-between items-center">
+                        <div>
+                            <h1 className="text-xl font-bold text-white">
+                                📊 Reporte de Asistencia
+                            </h1>
+
+                            <p className="text-emerald-100 text-xs">
+                                Matrícula de asistencia por días, edad y totales
+                            </p>
+                        </div>
+
+                        <button
+                            onClick={() =>
+                                navigate('/educacion/asistencia')
+                            }
+                            className="px-4 py-2 bg-white text-emerald-700 text-xs font-bold rounded-lg hover:bg-emerald-50 shadow"
+                        >
+                            ← Volver a Toma de Asistencia
+                        </button>
+                    </div>
+                </div>
+
+                {/* =====================================================
+                    FILTROS
+                ====================================================== */}
+                <div className="bg-white rounded-xl shadow border border-gray-100 p-4">
+                    <h3 className="text-sm font-bold text-emerald-800 pb-2 border-b mb-3">
+                        🔍 Filtros del Reporte
+                    </h3>
+
+                    <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">
+                                Desde
+                            </label>
+
+                            <input
+                                type="date"
+                                value={fecha1}
+                                onChange={(e) =>
+                                    setFecha1(e.target.value)
+                                }
+                                className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">
+                                Hasta
+                            </label>
+
+                            <input
+                                type="date"
+                                value={fecha2}
+                                onChange={(e) =>
+                                    setFecha2(e.target.value)
+                                }
+                                className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">
+                                Curso
+                            </label>
+
+                            <select
+                                value={idCurso}
+                                onChange={(e) =>
+                                    setIdCurso(
+                                        parseInt(e.target.value)
+                                    )
+                                }
+                                className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none bg-white"
+                            >
+                                <option value={0}>
+                                    -- Seleccionar Curso --
+                                </option>
+
+                                {cursos.map(c => (
+                                    <option
+                                        key={c.idcurso}
+                                        value={c.idcurso}
+                                    >
+                                        {c.curso}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">
+                                Instructor
+                            </label>
+
+                            <select
+                                value={idInstructor}
+                                onChange={(e) =>
+                                    setIdInstructor(
+                                        parseInt(e.target.value)
+                                    )
+                                }
+                                className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none bg-white"
+                            >
+                                <option value={0}>
+                                    -- Seleccionar Instructor --
+                                </option>
+
+                                {instructores.map(i => (
+                                    <option
+                                        key={i.idempleado}
+                                        value={i.idempleado}
+                                    >
+                                        {i.nombreCompleto}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="flex gap-1">
+                            <button
+                                onClick={handleGenerarReporte}
+                                disabled={loading}
+                                className="flex-1 px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                                {loading ? '⏳' : '📊'} Generar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* =====================================================
+                    ERROR
+                ====================================================== */}
+                {error && (
+                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs text-center">
+                        ⚠️ {error}
+                    </div>
+                )}
+
+                {/* =====================================================
+                    REPORTE
+                ====================================================== */}
+                {reporte.length > 0 && (
+                    <>
+                        {/* =================================================
+                            RESUMEN
+                        ================================================== */}
+                        <div className="flex justify-between items-center gap-3">
+
+                            <div className="flex flex-wrap gap-2">
+
+                                {/* SEXO */}
+                                <span className="px-2 py-1 bg-blue-50 border border-blue-200 rounded-lg text-xs font-bold text-blue-700">
+                                    Masculino: {totalMasculino}
+                                </span>
+
+                                <span className="px-2 py-1 bg-pink-50 border border-pink-200 rounded-lg text-xs font-bold text-pink-700">
+                                    Femenino: {totalFemenino}
+                                </span>
+
+                                <span className="px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-bold text-gray-700">
+                                    Total estudiantes: {totalEstudiantes}
+                                </span>
+
+                                {/* ASISTENCIA */}
+                                {LETRAS.map(letra => (
+                                    <span
+                                        key={letra}
+                                        className="px-2 py-1 bg-white border border-gray-200 rounded-lg text-xs font-bold"
+                                    >
+                                        {letra}: {totalGeneral[letra]}
+                                    </span>
+                                ))}
+
+                                <span className="px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-bold text-emerald-700">
+                                    Total asistencia: {totalGeneral.total}
+                                </span>
+                            </div>
+
+                            <button
+                                onClick={exportarAExcel}
+                                className="px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 flex items-center gap-2 shadow"
+                            >
+                                📊 Exportar Excel
+                            </button>
+                        </div>
+
+                        {/* =================================================
+                            TABLA
+                        ================================================== */}
+                        <div className="bg-white rounded-xl shadow border border-gray-100 overflow-hidden">
+                            <div className="overflow-x-auto">
+
+                                <table className="w-full text-xs min-w-max">
+
+                                    <thead className="bg-gray-50 text-gray-700 uppercase text-[10px]">
+                                        <tr>
+
+                                            <th className="px-3 py-3 text-left">
+                                                Estudiante
+                                            </th>
+
+                                            <th className="px-3 py-3 text-center">
+                                                Sexo
+                                            </th>
+
+                                            <th className="px-3 py-3 text-center">
+                                                Edad
+                                            </th>
+
+                                            <th className="px-3 py-3 text-left">
+                                                Teléfono
+                                            </th>
+
+                                            {/* SOLO DÍAS CON ASISTENCIA */}
+                                            {diasConAsistencia.map(dia => (
+                                                <th
+                                                    key={dia}
+                                                    className="px-2 py-3 text-center"
+                                                >
+                                                    Día {dia}
+                                                </th>
+                                            ))}
+
+                                            {/* TOTALES DE ASISTENCIA */}
+                                            {LETRAS.map(letra => (
+                                                <th
+                                                    key={letra}
+                                                    className="px-2 py-3 text-center"
+                                                >
+                                                    {letra}
+                                                </th>
+                                            ))}
+
+                                            <th className="px-2 py-3 text-center">
+                                                Total
+                                            </th>
+
+                                            {/* SEXO */}
+                                            <th className="px-2 py-3 text-center">
+                                                M
+                                            </th>
+
+                                            <th className="px-2 py-3 text-center">
+                                                F
+                                            </th>
+
+                                            <th className="px-2 py-3 text-center">
+                                                Total Est.
+                                            </th>
+
+                                        </tr>
+                                    </thead>
+
+                                    <tbody className="divide-y divide-gray-100">
+
+                                        {reporte.map((r, idx) => {
+
+                                            const esMasculino =
+                                                String(r.sexo || '')
+                                                    .trim()
+                                                    .toUpperCase() === 'M';
+
+                                            const esFemenino =
+                                                String(r.sexo || '')
+                                                    .trim()
+                                                    .toUpperCase() === 'F';
+
+                                            return (
+                                                <tr
+                                                    key={idx}
+                                                    className="hover:bg-gray-50"
+                                                >
+
+                                                    <td className="px-3 py-2 font-semibold text-gray-900 whitespace-nowrap">
+                                                        {r.estudiante}
+                                                    </td>
+
+                                                    <td className="px-3 py-2 text-center">
+                                                        {r.sexo || '-'}
+                                                    </td>
+
+                                                    <td className="px-3 py-2 text-center">
+                                                        {r.edad}
+                                                    </td>
+
+                                                    <td className="px-3 py-2 font-mono whitespace-nowrap">
+                                                        {r.telefono || '-'}
+                                                    </td>
+
+                                                    {/* DÍAS */}
+                                                    {diasConAsistencia.map(dia => (
+                                                        <td
+                                                            key={dia}
+                                                            className="px-2 py-2 text-center font-bold"
+                                                        >
+                                                            {getDia(r, dia) || '-'}
+                                                        </td>
+                                                    ))}
+
+                                                    {/* TOTALES ASISTENCIA */}
+                                                    {LETRAS.map(letra => (
+                                                        <td
+                                                            key={letra}
+                                                            className="px-2 py-2 text-center"
+                                                        >
+                                                            {totalesFilas[idx][letra]}
+                                                        </td>
+                                                    ))}
+
+                                                    <td className="px-2 py-2 text-center font-bold">
+                                                        {totalesFilas[idx].total}
+                                                    </td>
+
+                                                    {/* M */}
+                                                    <td className="px-2 py-2 text-center">
+                                                        {esMasculino ? 1 : 0}
+                                                    </td>
+
+                                                    {/* F */}
+                                                    <td className="px-2 py-2 text-center">
+                                                        {esFemenino ? 1 : 0}
+                                                    </td>
+
+                                                    {/* TOTAL ESTUDIANTE */}
+                                                    <td className="px-2 py-2 text-center font-bold">
+                                                        1
+                                                    </td>
+
+                                                </tr>
+                                            );
+                                        })}
+
+                                    </tbody>
+
+                                    {/* =================================================
+                                        PIE DE TABLA
+                                    ================================================== */}
+                                    <tfoot className="bg-emerald-50 font-bold">
+
+                                        <tr>
+
+                                            <td
+                                                colSpan={4}
+                                                className="px-3 py-2 text-right uppercase"
+                                            >
+                                                Totales
+                                            </td>
+
+                                            {/* DÍAS */}
+                                            {diasConAsistencia.map(dia => {
+
+                                                const idx =
+                                                    DIAS.findIndex(
+                                                        d => d === dia
+                                                    );
+
+                                                return (
+                                                    <td
+                                                        key={dia}
+                                                        className="px-2 py-2 text-center"
+                                                    >
+                                                        {totalesDias[idx].total}
+                                                    </td>
+                                                );
+                                            })}
+
+                                            {/* ASISTENCIAS */}
+                                            {LETRAS.map(letra => (
+                                                <td
+                                                    key={letra}
+                                                    className="px-2 py-2 text-center"
+                                                >
+                                                    {totalGeneral[letra]}
+                                                </td>
+                                            ))}
+
+                                            <td className="px-2 py-2 text-center">
+                                                {totalGeneral.total}
+                                            </td>
+
+                                            {/* M */}
+                                            <td className="px-2 py-2 text-center">
+                                                {totalMasculino}
+                                            </td>
+
+                                            {/* F */}
+                                            <td className="px-2 py-2 text-center">
+                                                {totalFemenino}
+                                            </td>
+
+                                            {/* TOTAL ESTUDIANTES */}
+                                            <td className="px-2 py-2 text-center">
+                                                {totalEstudiantes}
+                                            </td>
+
+                                        </tr>
+
+                                    </tfoot>
+
+                                </table>
+                            </div>
+                        </div>
+                    </>
+                )}
+
+                {/* =====================================================
+                    SIN RESULTADOS
+                ====================================================== */}
+                {!loading &&
+                    reporte.length === 0 &&
+                    !error && (
+                        <div className="bg-white rounded-xl shadow border border-gray-100 p-12 text-center">
+
+                            <div className="text-4xl mb-3 opacity-30">
+                                📊
+                            </div>
+
+                            <p className="text-sm text-gray-500">
+                                Configura los filtros y haz clic en
+                                "Generar" para ver el reporte
+                            </p>
+
+                        </div>
+                    )}
+
+            </div>
+        </div>
+    );
 }

@@ -23,7 +23,7 @@ export interface EstudianteSaveDto {
   foto?: string | null; // Base64 string
   tipo_Doc: number;
   num_Documento: string;
-  lugar_Nacimiento: string;
+  lugar_Nacimiento: number | null;
   telefono: string;
   celular: string;
   nacionalidad?: number | null;
@@ -40,16 +40,22 @@ export interface EstudianteSaveDto {
   parentesco?: number | null;
   estado: string;
 }
-
 export interface EstudianteDetalleDto extends EstudianteSaveDto {
   idEstudiante: number;
   tieneFoto: boolean;
   codigo_Padre: string;
+  tutor_Nombre: string;
+  tutor_Documento: string;
+  tutor_Telefono: string;
 }
-
-// ═══════════════════════════════════════════════════════════════
-// API CLIENT
-// ═══════════════════════════════════════════════════════════════
+export interface EstudianteBusquedaDto {
+  idestudiante: number;
+  codigo: string;
+  estudiante: string;
+  num_Documento: string;
+  telefono: string;
+  codigo_Padre: string;
+}
 
 export const estudianteApi = {
   getAll: () =>
@@ -72,4 +78,7 @@ export const estudianteApi = {
 
   delete: (id: number) =>
     apiClient.delete(`/estudiantes/${id}`),
+  
+  buscarActivos: (texto: string = '') =>
+  apiClient.get<EstudianteBusquedaDto[]>(`/estudiantes/buscar-activos?texto=${encodeURIComponent(texto)}`),
 };

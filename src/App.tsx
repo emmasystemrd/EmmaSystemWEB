@@ -32,6 +32,9 @@ import CotizacionFormPage from './features/cotizacion/cotizacionFormPage';
 // Lazy loading para componentes pesados
 const VentaFormPage = lazy(() => import('./features/venta/VentaFormPage'));
 const VentaListPage = lazy(() => import('./features/venta/VentaListPage'));
+// Lazy loading para componentes pesados
+const CobroFormPage = lazy(() => import('./features/cobro/CobroFormPage'));
+const CobroListPage = lazy(() => import('./features/cobro/CobroListPage'));
 import VentaReportPage from './features/venta/VentaReportPage';
 import ArticuloReportPage from './features/articulo/ArticuloReportPage';
 import VentaDepartamentoReportPage from './features/reportes/VentaDepartamentoReportPage';
@@ -48,6 +51,7 @@ import MovimientoClienteReportPage from './features/reportes/MovimientoClienteRe
 import RecibosCobroReportPage from './features/reportes/RecibosCobroReportPage';
 import EstadoCuentaReportPage from './features/reportes/EstadoCuentaReportPage';
 
+import EstudiantesReportPage from './features/reportes/EstudiantesReportPage';
 
 
 const CotizacionPrintPage = lazy(() => import('./pages/CotizacionPrintPage'));
@@ -74,6 +78,7 @@ import EstudianteFormPage from './features/estudiante/EstudianteFormPage';
 import InscripcionListPage from './features/inscripcion/InscripcionListPage';
 import InscripcionFormPage from './features/inscripcion/InscripcionFormPage';
 import AsistenciaPage from './features/asistencia/AsistenciaPage';
+import CalificarCursoPage from './features/calificacion/CalificarCursoPage';
 
 function App() {
   return (
@@ -145,6 +150,23 @@ function App() {
               </Suspense>
             } />
 
+                        {/* ✅ CORRECTO: Suspense DENTRO del element */}
+            <Route path="/clientes/cobros" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando cobros...</div>}>
+                <CobroListPage />
+              </Suspense>
+            } />
+            <Route path="/clientes/cobros/nuevo" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando...</div>}>
+                <CobroFormPage />
+              </Suspense>
+            } />
+            <Route path="/clientes/cobros/:id/editar" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando...</div>}>
+                <CobroFormPage />
+              </Suspense>
+            } />
+
             {/* Rutas de Impresión - Protegidas y Lazy Loaded */}
             <Route path="/cotizaciones/:id/imprimir/:tipo" element={
               <Suspense fallback={<div className="p-8 text-center">Cargando impresión...</div>}>
@@ -161,11 +183,11 @@ function App() {
                 <FacturaPrintPage />
               </Suspense>
             } />
-            <Route path="/educacion/asistencia-formulario/:idCurso/:idInstructor/:fecha" element={
-              <Suspense fallback={<div className="p-8 text-center">Cargando formulario...</div>}>
-                <AsistenciaReportPage />
-              </Suspense>
-            } />
+            <Route path="/educacion/asistencia-reporte" element={
+  <Suspense fallback={<div className="p-8 text-center">Cargando reporte...</div>}>
+    <AsistenciaReportPage />
+  </Suspense>
+} />
 
             <Route path="/reporte/ventas/comprobante" element={
   <Suspense fallback={<div className="p-8 text-center">Cargando reporte...</div>}>
@@ -238,6 +260,12 @@ function App() {
 </Suspense>
 } />
 
+<Route path="/educacion/listado-estudiantes" element={
+<Suspense fallback={<div className="p-8 text-center">Cargando reporte...</div>}>
+ <EstudiantesReportPage />
+</Suspense>
+} />
+
 <Route path="/reportes/clientes/estado-cuenta" element={
 <Suspense fallback={<div className="p-8 text-center">Cargando reporte...</div>}>
  <EstadoCuentaReportPage />
@@ -263,6 +291,7 @@ function App() {
             <Route path="/educacion/inscripciones/editar/:id" element={<InscripcionFormPage />} />
             
             <Route path="/educacion/asistencias" element={<AsistenciaPage />} />
+            <Route path="/educacion/calificar" element={<CalificarCursoPage />} />
           </Route>
         </Route>
 

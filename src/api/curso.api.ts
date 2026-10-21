@@ -1,9 +1,5 @@
 import apiClient from './client';
 
-// ═══════════════════════════════════════════════════════════════
-// DTOs
-// ═══════════════════════════════════════════════════════════════
-
 export interface CursoListadoDto {
   idcurso: number;
   codigo: string;
@@ -13,10 +9,11 @@ export interface CursoListadoDto {
   horario: string;
   valor_Inscripcion: number;
   valor_Mensual: number;
-  tipo_Duracion: string;
-  duracion: number;
+  fecha_Inicio: string | null;
+  fecha_Final: string | null;
   cupo_Maximo: number;
-  idinstructor: string; // Num_Doc del empleado
+  idinstructor: number;
+  nombreInstructor: string;
   estado: string;
 }
 
@@ -33,8 +30,8 @@ export interface CursoSaveDto {
   horario: string;
   valor_Inscripcion: number;
   valor_Mensual: number;
-  tipo_Duracion: string;
-  duracion: number;
+  fecha_Inicio: string | null;
+  fecha_Final: string | null;
   cupo_Maximo: number;
   idinstructor: number;
   estado: string;
@@ -43,11 +40,8 @@ export interface CursoSaveDto {
 
 export interface CursoDetalleDto extends CursoSaveDto {
   idcurso: number;
+  nombreInstructor: string;
 }
-
-// ═══════════════════════════════════════════════════════════════
-// API CLIENT
-// ═══════════════════════════════════════════════════════════════
 
 export const cursoApi = {
   getAll: () =>
@@ -57,19 +51,30 @@ export const cursoApi = {
     apiClient.get<CursoDetalleDto>(`/cursos/${id}`),
 
   getByCodigo: (codigo: string) =>
-    apiClient.get<CursoListadoDto>(`/cursos/codigo/${encodeURIComponent(codigo)}`),
+    apiClient.get<CursoListadoDto>(
+      `/cursos/codigo/${encodeURIComponent(codigo)}`
+    ),
 
   search: (texto: string) =>
-    apiClient.get<CursoListadoDto[]>(`/cursos/buscar?texto=${encodeURIComponent(texto)}`),
+    apiClient.get<CursoListadoDto[]>(
+      `/cursos/buscar?texto=${encodeURIComponent(texto)}`
+    ),
 
   searchActivos: (texto: string) =>
-    apiClient.get<CursoListadoDto[]>(`/cursos/buscar/activos?texto=${encodeURIComponent(texto)}`),
+    apiClient.get<CursoListadoDto[]>(
+      `/cursos/buscar/activos?texto=${encodeURIComponent(texto)}`
+    ),
 
   getSecuencia: () =>
     apiClient.get<number>('/cursos/secuencia'),
 
+  getNiveles: () =>
+    apiClient.get<string[]>('/cursos/niveles'),
+
   getDetalles: (idCurso: number) =>
-    apiClient.get<CursoDetalleItemDto[]>(`/cursos/${idCurso}/detalles`),
+    apiClient.get<CursoDetalleItemDto[]>(
+      `/cursos/${idCurso}/detalles`
+    ),
 
   create: (data: CursoSaveDto) =>
     apiClient.post<number>('/cursos', data),
@@ -79,4 +84,12 @@ export const cursoApi = {
 
   delete: (id: number) =>
     apiClient.delete(`/cursos/${id}`),
+
+  getMisCursos: () =>
+    apiClient.get<CursoListadoDto[]>('/cursos/mis-cursos'),
+
+  getByInstructor: (idInstructor: number) =>
+    apiClient.get<CursoListadoDto[]>(
+      `/cursos/instructor/${idInstructor}`
+    ),
 };

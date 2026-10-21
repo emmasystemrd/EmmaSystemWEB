@@ -86,6 +86,16 @@ export interface ClienteSaveDto {
   idsector: number;
   ruta: string;
 }
+export interface TutorBusquedaDto {
+  idcliente: number;
+  codigo: string | null;
+  razon_Social: string | null;
+  nombre_Comercial: string | null;
+  num_Documento: string | null;
+  telefono: string | null;
+  email: string | null;
+  direccion: string | null;
+}
 
 export const clienteApi = {
   // Listar todos los clientes
@@ -117,4 +127,8 @@ export const clienteApi = {
     // Retenciones
   getRetencionesItbis: () => apiClient.get<RetencionDto[]>('/cliente/retenciones/itbis'),
   getRetencionesIsr: () => apiClient.get<RetencionDto[]>('/cliente/retenciones/isr'),
+  buscarTutores: (texto: string = '') =>
+    apiClient.get<TutorBusquedaDto[]>(
+      `/cliente/buscar-tutores?texto=${encodeURIComponent(texto)}`
+    ),
 };

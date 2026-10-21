@@ -1,19 +1,18 @@
 import axios from 'axios';
 import type { AxiosError, AxiosResponse } from 'axios';
+// 1. Importa el store para usar su método de logout limpio
+import { useAuthStore } from '../store/authStore';
 
-// Creamos una instancia de Axios configurada para EmmaSystem
 const apiClient = axios.create({
-  baseURL: '/api/api', // Usa el proxy de Vite (redirige a localhost:7152)
-  timeout: 30000,  // 30 segundos de espera máxima
-  headers: { 
-    'Content-Type': 'application/json' 
+  baseURL: import.meta.env.VITE_API_URL,
+  timeout: 30000,
+  headers: {
+    'Content-Type': 'application/json'
   },
 });
 
-// 🔑 INTERCEPTOR DE PETICIONES (REQUEST)
 apiClient.interceptors.request.use(
   (config) => {
-    // Prioridad: operative > tenant > central
     const operativeToken = localStorage.getItem('emma_token');
     const tenantToken = localStorage.getItem('emma_tenant_token');
     const centralToken = localStorage.getItem('emma_central_token');
@@ -26,33 +25,41 @@ apiClient.interceptors.request.use(
     return config;
   },
   (error: AxiosError) => {
-    console.error('❌ Error en request:', error);
+    console.error('⚠️ Error en request:', error);
     return Promise.reject(error);
   }
 );
 
-// 🔑 INTERCEPTOR DE RESPUESTAS (RESPONSE)
+// Variable para evitar múltiples redirecciones si hay una "tormenta" de peticiones 401 simultáneas
+let isRedirectingToLogin = false;
+
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => response,
-  
+
   (error: AxiosError) => {
-    // 🔍 Log detallado para depuración
     console.error('📡 Error del backend:', {
       status: error.response?.status,
       data: error.response?.data,
     });
 
-    // Manejo de 401 (Sesión expirada)
     if (error.response?.status === 401) {
-      console.warn('⚠️ Sesión expirada. Redirigiendo a login...');
-      localStorage.removeItem('emma_token');
-      localStorage.removeItem('emma_user');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+      // 2. Evitar bucles si la redirección ya está en proceso
+      if (!isRedirectingToLogin) {
+        isRedirectingToLogin = true;
+        
+        console.warn('⚠️ Sesión expirada. Limpiando estado y redirigiendo a login...');
+        
+        // 3. Usar el logout del store garantiza que TODAS las claves (step, tokens, user) se borren
+        useAuthStore.getState().logout();
+        
+        // 4. Redirección segura
+        if (!window.location.pathname.startsWith('/login')) {
+          window.location.href = '/login';
+        }
       }
+      return Promise.reject(error);
     }
 
-    // Preservar mensaje del backend para el frontend
     if (error.response?.data) {
       const backendData = error.response.data as Record<string, any>;
       if (backendData.message || backendData.error) {

@@ -3,7 +3,6 @@ import apiClient from './client';
 // ═══════════════════════════════════════════════════════════════
 // DTOs
 // ═══════════════════════════════════════════════════════════════
-
 export interface InscripcionListadoDto {
   idInscripcion: number;
   codigo: string;
@@ -13,14 +12,14 @@ export interface InscripcionListadoDto {
 }
 
 export interface InscripcionSaveDto {
-  codigo?: string; // Se genera en el backend, pero lo dejamos opcional
+  codigo?: string;
   fecha: string;
   idEstudiante: number;
   idcurso: number;
   fecha1?: string | null;
   fecha2?: string | null;
   idinstructor: number;
-  idlogin?: number; // Lo asigna el backend desde el JWT
+  idlogin?: number;
   isFacturaAutomatica: boolean;
 }
 
@@ -36,28 +35,19 @@ export interface InscripcionDetalleDto {
   fecha1: string | null;
   fecha2: string | null;
   horario: string;
-  idestudiante:number;
+  idestudiante: number;
   codigo_Estudiante: string;
   codigo_Facilitador: string;
-}
-
-export interface EstudianteBusquedaDto {
-  idEstudiante: number;
-  codigo: string;
-  estudiante: string;
-  num_Documento: string;
-  telefono: string;
-  codigo_Padre: string;
+  idcurso: number;
+  idinstructor: number;
 }
 
 // ═══════════════════════════════════════════════════════════════
 // API CLIENT
 // ═══════════════════════════════════════════════════════════════
-
 export const inscripcionApi = {
   getAll: () =>
     apiClient.get<InscripcionListadoDto[]>('/inscripciones'),
-
   search: (params: {
     fecha1?: string;
     fecha2?: string;
@@ -71,25 +61,16 @@ export const inscripcionApi = {
     query.append('isFecha', String(params.isFecha));
     query.append('texto', params.texto);
     query.append('columna', params.columna);
-    
     return apiClient.get<InscripcionListadoDto[]>(`/inscripciones/buscar?${query.toString()}`);
   },
-
   getById: (id: number) =>
     apiClient.get<InscripcionDetalleDto>(`/inscripciones/${id}`),
-
-  getEstudianteByCodigo: (texto: string) =>
-    apiClient.get<EstudianteBusquedaDto>(`/inscripciones/estudiante/${encodeURIComponent(texto)}`),
-
   create: (data: InscripcionSaveDto) =>
     apiClient.post<number>('/inscripciones', data),
-
   update: (id: number, data: InscripcionSaveDto) =>
     apiClient.put(`/inscripciones/${id}`, data),
-
   delete: (id: number) =>
     apiClient.delete(`/inscripciones/${id}`),
-
   getPrintData: (id: number) =>
     apiClient.get(`/inscripciones/${id}/imprimir`),
 };

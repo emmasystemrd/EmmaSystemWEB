@@ -3,7 +3,6 @@ import apiClient from './client';
 // ═══════════════════════════════════════════════════════════════
 // DTOs
 // ═══════════════════════════════════════════════════════════════
-
 export interface EstudianteAsistenciaDto {
   iddetalle: number | null;
   idestudiante: number;
@@ -65,6 +64,7 @@ export interface AsistenciaMatrixDto {
   dia_30: string | null;
   dia_31: string | null;
 }
+
 export interface AsistenciaFormularioDto {
   institucion: string;
   logoBase64: string;
@@ -105,10 +105,22 @@ export interface AsistenciaSemanalDto {
   s5_T: number;
   total_P: number;
 }
+
+// ✅ NUEVO: DTO para Reporte Filtrado
+export interface AsistenciaReporteFiltradoDto {
+  estudiante: string;
+  sexo: string;
+  edad: number;
+  telefono: string;
+  curso: string;
+  instructor: string;
+  fechaAsistencia: string;
+  asistencia: string;
+}
+
 // ═══════════════════════════════════════════════════════════════
 // API CLIENT
 // ═══════════════════════════════════════════════════════════════
-
 export const asistenciaApi = {
   getEstudiantes: (params: {
     idAsistencia: number;
@@ -150,36 +162,56 @@ export const asistenciaApi = {
     }
     return apiClient.get<AsistenciaMatrixDto[]>(`/asistencias/matrix?${query.toString()}`);
   },
+
   getExistingId: async (params: {
-  fecha: string;
-  idCurso: number;
-  idDetalleCurso: number | null;
-  idInstructor: number;
-}): Promise<number | null> => {
-  const { data } = await apiClient.get<number | null>('/asistencias/existing-id', {
-    params: {
-      fecha: params.fecha,
-      idCurso: params.idCurso,
-      idDetalleCurso: params.idDetalleCurso || 0,
-      idInstructor: params.idInstructor,
-    }
-  });
-  return data;
-},
-getAsistenciaSemanal: (params: {
-  fecha1: string;
-  fecha2: string;
-  idCurso: number;
-  idDetalleCurso: number | null;
-  idInstructor: number;
-}) =>
-  apiClient.get<AsistenciaFormularioDto>('/asistencias/semanal', {
-    params: {
+    fecha: string;
+    idCurso: number;
+    idDetalleCurso: number | null;
+    idInstructor: number;
+  }): Promise<number | null> => {
+    const { data } = await apiClient.get<number | null>('/asistencias/existing-id', {
+      params: {
+        fecha: params.fecha,
+        idCurso: params.idCurso,
+        idDetalleCurso: params.idDetalleCurso || 0,
+        idInstructor: params.idInstructor,
+      }
+    });
+    return data;
+  },
+
+  getAsistenciaSemanal: (params: {
+    fecha1: string;
+    fecha2: string;
+    idCurso: number;
+    idDetalleCurso: number | null;
+    idInstructor: number;
+  }) =>
+    apiClient.get<AsistenciaFormularioDto>('/asistencias/semanal', {
+      params: {
+        fecha1: params.fecha1,
+        fecha2: params.fecha2,
+        idCurso: params.idCurso,
+        idDetalleCurso: params.idDetalleCurso || 0,
+        idInstructor: params.idInstructor,
+      }
+    }),
+
+  // ✅ NUEVO: Reporte Filtrado
+  getReporteFiltrado: (params: {
+    fecha1: string;
+    fecha2: string;
+    idCurso?: number | null;
+    idInstructor?: number | null;
+    idEstudiante?: number | null;
+  }) => {
+    const query = new URLSearchParams({
       fecha1: params.fecha1,
       fecha2: params.fecha2,
-      idCurso: params.idCurso,
-      idDetalleCurso: params.idDetalleCurso || 0,
-      idInstructor: params.idInstructor,
-    }
-  }),
+    });
+    if (params.idCurso) query.append('idCurso', String(params.idCurso));
+    if (params.idInstructor) query.append('idInstructor', String(params.idInstructor));
+    if (params.idEstudiante) query.append('idEstudiante', String(params.idEstudiante));
+    return apiClient.get<AsistenciaReporteFiltradoDto[]>(`/asistencias/reporte?${query.toString()}`);
+  },
 };

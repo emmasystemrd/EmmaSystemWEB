@@ -22,6 +22,10 @@ export interface RutaDto {
   ruta: string;
   descripcion?: string;
 }
+export interface NacionalidadDto {
+  idnacionalidad: number;
+  nacionalidad: string;
+}
 
 // API de ubicación (provincias, municipios, sectores, rutas)
 export const ubicacionApi = {
@@ -33,6 +37,9 @@ export const ubicacionApi = {
   getSectores: (idMunicipio: number) => 
     apiClient.get<SectorDto[]>(`/ubicacion/municipios/${idMunicipio}/sectores`),
   
+getNacionalidades: () =>
+  apiClient.get<NacionalidadDto[]>('/ubicacion/nacionalidades'),
+
   getRutas: () => 
     apiClient.get<RutaDto[]>(`/ubicacion/rutas`),
 };
