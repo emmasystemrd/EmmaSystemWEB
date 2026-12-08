@@ -4,6 +4,24 @@ import apiClient from './client';
 // DTOs
 // ═══════════════════════════════════════════════════════════════════════════════
 
+export interface CobroReciboDto {
+  no_Cuota: number;
+  codigo: string;
+  fecha: string;
+  cliente: string | null;
+  estado: string | null;
+  moneda: string | null;
+  tasa: number | null;
+  efectivo: number;
+  cheque: number;
+  transferencia: number;
+  tarjeta: number;
+  devuelta: number;
+  referencia: string | null;
+  totalRecibido: number;
+  detalles: { iddocumento: number; factura: string | null; monto: number; moneda: string | null }[];
+}
+
 export interface CobroListadoDto {
   idcobro: number;
   codigo: string;
@@ -34,6 +52,8 @@ export interface DetalleCobroSaveDto {
 }
 
 export interface CobroSaveDto {
+  idmoneda?: number;
+  tasa?: number;
   codigo: string;
   no_Cuota: number;
   fecha: string;
@@ -73,6 +93,9 @@ export interface AvanceClienteSaveDto {
 }
 
 export interface DetalleCobroDto {
+  idmoneda?: number;
+  moneda?: string | null;
+  monedaInconsistente?: boolean;
   iddetalle: number;
   iddocumento: number;
   fecha: string;
@@ -100,7 +123,32 @@ export interface DetalleCobroDto {
 // API CLIENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
+export interface CuentaTransferenciaDto {
+  idcuenta: number;
+  idmoneda: number;
+  banco?: string | null;
+  descripcion?: string | null;
+  ultimosDigitos?: string | null;
+  moneda?: string | null;
+}
+
+export interface CobroCuotaLinea {
+  no_Cuota: number;
+  iddocumento: number;
+  tipo: string;
+  descripcion: string;
+  monto: number;
+}
+
 export const cobroApi = {
+  listarFacturasCuota: (idCliente: number) =>
+    apiClient.get<{ idventa1: number; texto: string }[]>('/cobros/cuotas/facturas', { params: { idCliente } }),
+  consultarCuota: (idVenta: number, idCliente: number, fecha: string) =>
+    apiClient.get<CobroCuotaLinea[]>(`/cobros/cuotas/${idVenta}`, { params: { idCliente, fecha } }),
+  getRecibo: (id: number) => apiClient.get<CobroReciboDto>(`/cobros/${id}/recibo`),
+
+  getCuentasTransferencia: () =>
+    apiClient.get<CuentaTransferenciaDto[]>('/cobros/cuentas-transferencia'),
   // ═══ COBROS NORMALES ═══
   getAll: () =>
     apiClient.get<CobroListadoDto[]>('/cobros'),
@@ -162,6 +210,11 @@ export const cobroApi = {
     if (params.adjunto !== undefined) query.append('adjunto', String(params.adjunto));
     return apiClient.get<CobroListadoDto[]>(`/cobros/avances/buscar?${query.toString()}`);
   },
+
+  aplicarAvance: (id: number, idDocumento: number) =>
+    apiClient.post(`/cobros/avances/${id}/aplicar`, idDocumento, {
+      headers: { 'Content-Type': 'application/json' },
+    }),
 
   createAvance: (data: AvanceClienteSaveDto) =>
     apiClient.post<number>('/cobros/avances', data),

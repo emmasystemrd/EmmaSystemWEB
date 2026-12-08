@@ -126,9 +126,9 @@ fotoBase64: cabecera.fotoBase64 ? `data:image/jpeg;base64,${cabecera.fotoBase64}
     const detallesConKey = detallesData.map(d => ({
       ...d,
       key: `detalle-${d.iddetalle}`,
-      codigoBarra: d.codigo_barra || '',
+      codigoBarra: d.codigoBarra ?? d.codigo_barra ?? '',
       idmedida: d.idmedida,
-      existencia: d.existencia ?? 0,
+      existencia: d.balanceInicial ?? 0,
     }));
     setDetalles(detallesConKey);
   } catch (err: any) {
@@ -253,43 +253,16 @@ fotoBase64: cabecera.fotoBase64 ? `data:image/jpeg;base64,${cabecera.fotoBase64}
 };
 
     try {
-      let idArticulo: number;
+      const payload = {
+        ...formToSave,
+        detalles: detalles.map(({ key: _key, ...detalle }) => detalle),
+        detallesEliminar: detallesAEliminar,
+      };
+
       if (esEdicion && id) {
-        idArticulo = parseInt(id);
-        await articuloApi.update(idArticulo, formToSave);
+        await articuloApi.update(Number(id), payload);
       } else {
-        const { data: responseData } = await articuloApi.create(formToSave);
-        idArticulo = responseData.idArticulo;
-        if (!idArticulo || idArticulo <= 0) {
-          throw new Error('El servidor no devolvió un ID válido');
-        }
-      }
-
-      // Eliminar detalles marcados
-      if (esEdicion && detallesAEliminar.length > 0) {
-        await Promise.all(detallesAEliminar.map(idDet => detalleProductoApi.delete(idArticulo, idDet)));
-      }
-
-      // Crear/Actualizar detalles
-      if (detalles.length > 0) {
-        await Promise.all(detalles.map(async (det) => {
-          const detalleDto: DetalleProductoSaveDto = {
-            idarticulo: idArticulo,
-            codigoBarra: det.codigoBarra,
-            nombre: '',
-            idmedida: det.idmedida,
-            unidades: det.unidades,
-            costo: det.costo,
-            margen: det.margen,
-            precio: det.precio,
-            existencia:det.existencia,
-          };
-          if (det.iddetalle) {
-            await detalleProductoApi.update(idArticulo, det.iddetalle, detalleDto);
-          } else {
-            await detalleProductoApi.create(idArticulo, detalleDto);
-          }
-        }));
+        await articuloApi.create(payload);
       }
 
       setSuccess('✅ Producto guardado correctamente');

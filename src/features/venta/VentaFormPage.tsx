@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, type FormEvent, type ChangeEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ventaApi, type VentaSaveDto, type VentaPagoDto } from '../../api/venta.api';
-import { cobroApi, type CobroSaveDto, type DetalleCobroSaveDto } from '../../api/cobro.api';
 import { clienteApi, type ClienteDto, type TipoComprobanteDto, type RetencionDto } from '../../api/cliente.api';
 import { terminoApi, type TerminoDto } from '../../api/termino.api';
 import { departamentoApi, type DepartamentoDto } from '../../api/departamento.api';
@@ -11,6 +10,7 @@ import DetalleDocumentoTable from '../../components/DetalleDocumentoTable';
 import type { DetalleDocumentoDto } from '../../api/detalleDocumento.api';
 import { useAuthStore } from '../../store/authStore';
 import ClienteSelector from '../../components/ClienteSelector';
+import CuentaTransferenciaSelect from '../../components/CuentaTransferenciaSelect';
 import { ecfApi, type ConfCertificadoDto } from '../../api/ecf.api';
 
 // ═══ Estado del formulario de Cobro ═══
@@ -85,6 +85,8 @@ export default function VentaFormPage() {
   const [mensajeEcf, setMensajeEcf] = useState<{ tipo: 'success' | 'error' | 'info'; texto: string } | null>(null);
 
   // ✅ Estados del cobro
+  const [itbisIncluido, setItbisIncluido] = useState<boolean | null>(null);
+  const [idAvance, setIdAvance] = useState<number | undefined>();
   const [cobroData, setCobroData] = useState<CobroFormState>(initialCobroState);
   const [tieneCobro, setTieneCobro] = useState(false);
   const [cobroRegistrado, setCobroRegistrado] = useState<VentaPagoDto | null>(null);
@@ -93,6 +95,9 @@ export default function VentaFormPage() {
   const [, setLoadingNcf] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [monedas, setMonedas] = useState<{ idmoneda: number; nombre: string; abreviatura: string }[]>([]);
+  const [buscandoTasa, setBuscandoTasa] = useState(false);
+  const [avisoMoneda, setAvisoMoneda] = useState('');
   const [activeTab, setActiveTab] = useState<'bienes' | 'servicios' | 'cobro'>('bienes');
 
   // ═══ Estados para dropdowns ═══
@@ -102,6 +107,40 @@ export default function VentaFormPage() {
   const [tiposComprobante, setTiposComprobante] = useState<TipoComprobanteDto[]>([]);
   const [detallesVenta, setDetallesVenta] = useState<DetalleDocumentoDto[]>([]);
   const [servicioCuenta, setServicioCuenta] = useState('');
+  const idMoneda = formData.idmoneda ?? 1;
+  const esDivisa = idMoneda > 1;
+  const moneda = monedas.find(m => m.idmoneda === idMoneda);
+  const bloquearMoneda = esEdicion || loading || detallesVenta.length > 0 ||
+    formData.monto_Servicios !== 0 || formData.itbis_Servicios !== 0;
+  const tasaValida = !esDivisa || (!buscandoTasa && Number.isFinite(formData.tasa ?? 0) && (formData.tasa ?? 0) > 0);
+
+  useEffect(() => {
+    let vigente = true;
+    ventaApi.getMonedas()
+      .then(({ data }) => { if (vigente) setMonedas(data); })
+      .catch(() => { if (vigente) setAvisoMoneda('No se pudo cargar el catálogo de monedas.'); });
+    return () => { vigente = false; };
+  }, []);
+
+  useEffect(() => {
+    if (esEdicion || !esDivisa || !formData.fecha) {
+      setBuscandoTasa(false);
+      return;
+    }
+
+    let vigente = true;
+    setBuscandoTasa(true);
+    setAvisoMoneda('');
+    ventaApi.getTasaMoneda(idMoneda, formData.fecha)
+      .then(({ data }) => {
+        if (!vigente) return;
+        setFormData(prev => ({ ...prev, tasa: data.tasa }));
+        if (data.tasa == null) setAvisoMoneda('Ingresa la tasa correspondiente a la fecha de la venta.');
+      })
+      .catch(() => { if (vigente) setAvisoMoneda('No se pudo consultar la tasa. Puedes ingresarla manualmente.'); })
+      .finally(() => { if (vigente) setBuscandoTasa(false); });
+    return () => { vigente = false; };
+  }, [esEdicion, esDivisa, idMoneda, formData.fecha]);
   const [showClienteSelector, setShowClienteSelector] = useState(false);
   const [clienteSeleccionado, setClienteSeleccionado] = useState<ClienteDto | null>(null);
 
@@ -118,6 +157,12 @@ export default function VentaFormPage() {
 
   // ═══ Cargar datos base ═══
   useEffect(() => {
+    let activa = true;
+    setItbisIncluido(null);
+    ventaApi.getConfiguracionItbis()
+      .then(({ data }) => { if (activa) setItbisIncluido(data.incluido); })
+      .catch(() => { if (activa) setError('No se pudo cargar el modo de ITBIS de la empresa.'); });
+
     const cargarDatos = async () => {
       try {
         const [termRes, depRes, vendRes, tiposRes, retItbisRes, retIsrRes] = await Promise.all([
@@ -140,6 +185,7 @@ export default function VentaFormPage() {
       }
     };
     cargarDatos();
+    return () => { activa = false; };
   }, [idEmpresa]);
 
   // ═══ Cargar venta si es edición ═══
@@ -154,6 +200,8 @@ export default function VentaFormPage() {
         
         setFormData({
           fecha: data.fecha?.split('T')[0] ?? '',
+          idmoneda: data.idmoneda,
+          tasa: data.tasa,
           idcliente: data.idcliente,
           nombre_Cliente: data.nombre_Cliente,
           contado: data.contado,
@@ -168,6 +216,7 @@ export default function VentaFormPage() {
           vencimiento: data.vencimiento?.split('T')[0] ?? '',
           interes: data.interes ?? 0,
           propina_Legal: data.propina_Legal ?? 0,
+          no_Orden: data.no_Orden ?? '',
           descripcion: data.descripcion,
           cta_Ingreso: data.cta_Ingreso,
           monto_Servicios: data.monto_Servicios,
@@ -187,7 +236,7 @@ export default function VentaFormPage() {
               iddetalle: d.iddetalle || 0,
               idDocumento: parseInt(id!),
               iddetalle_Producto: d.idarticulo || d.iddetalle_Producto || 0,
-              idArticuloOriginal: d.idarticulo || d.idArticuloOriginal || 0,
+              idArticuloOriginal: d.idArticuloOriginal ?? 0,
               codigo: d.codigo || '',
               producto: d.producto || '',
               nombreProducto: d.producto || '',
@@ -195,7 +244,7 @@ export default function VentaFormPage() {
               medida: d.medida || '',
               precio_Venta1: d.precio_venta1 || d.precio_Venta1 || 0,
               p_Itbis: d.p_itbis || d.p_Itbis || 0,
-              descuento: d.descuento ?? 0,
+              descuento: d.desc_Producto ?? d.descuento ?? 0,
               subtotal: d.valor || d.subtotal || 0,
               itbis: d.itbis ?? 0,
               total: (d.valor || d.subtotal || 0) + (d.itbis ?? 0),
@@ -312,13 +361,34 @@ export default function VentaFormPage() {
 
   // ═══ Cálculos automáticos (Venta + Cobro) ═══
   const calculos = useMemo(() => {
-    const totalValorBienes = detallesVenta.reduce((sum, d) => sum + d.subtotal, 0);
-    const totalDescuentoBienes = detallesVenta.reduce((sum, d) => sum + (d.subtotal * d.descuento), 0);
-    const totalItbisBienes = detallesVenta.reduce((sum, d) => sum + d.itbis, 0);
+    const redondear = (valor: number) => Number(valor.toFixed(2));
+    const global = formData.descuento;
+    const exento = ['00', '14', '44', '16', '46'].includes(formData.tipo);
+    const lineas = detallesVenta.map(detalle => {
+      const precioTotal = detalle.cantidad * detalle.precio_Venta1;
+      const descuento = Math.min(1, global + detalle.descuento);
+      const tasaItbis = exento ? 0 : detalle.p_Itbis;
+      const factor = itbisIncluido ? 1 + tasaItbis + formData.propina_Legal : 1;
+      const base = precioTotal / factor;
+      return { base, descuento, tasaItbis, montoDescuento: redondear(base * descuento) };
+    });
+    const descuentoBienes = redondear(lineas.reduce((suma, linea) => suma + linea.base * linea.descuento, 0));
+    const ultima = lineas.reduce((indice, linea, actual) => linea.descuento > 0 ? actual : indice, -1);
+    if (ultima >= 0) {
+      const diferencia = redondear(descuentoBienes - lineas.reduce((suma, linea) => suma + linea.montoDescuento, 0));
+      const ajustado = redondear(lineas[ultima].montoDescuento + diferencia);
+      if (ajustado >= 0) lineas[ultima].montoDescuento = ajustado;
+    }
 
-    const subtotal = totalValorBienes - totalDescuentoBienes + formData.monto_Servicios;
-    const itbis = totalItbisBienes + formData.itbis_Servicios;
-    const totalVenta = subtotal + itbis;
+    const subtotal = redondear(lineas.reduce((suma, linea) => suma + linea.base, formData.monto_Servicios));
+    const montoDescuento = redondear(descuentoBienes + redondear(formData.monto_Servicios * global));
+    const itbis = redondear(lineas.reduce((suma, linea) =>
+      suma + linea.base * (1 - linea.descuento) * linea.tasaItbis, formData.itbis_Servicios));
+    // Para una tasa del 10 %, truncar la décima parte de los centavos.
+    const propina = formData.propina_Legal === 0.1
+      ? Math.trunc(Math.round(subtotal * 100) / 10) / 100
+      : Math.trunc(subtotal * formData.propina_Legal * 100) / 100;
+    const totalVenta = subtotal - montoDescuento + itbis + propina;
 
     const totalMetodosPago = 
       cobroData.efectivo + 
@@ -337,6 +407,9 @@ export default function VentaFormPage() {
     const devuelta = diferencia < 0 ? Math.abs(diferencia) : 0;
 
     return {
+      lineas,
+      montoDescuento,
+      propina,
       subtotal: parseFloat(subtotal.toFixed(2)),
       itbis: parseFloat(itbis.toFixed(2)),
       totalVenta: parseFloat(totalVenta.toFixed(2)),
@@ -346,7 +419,7 @@ export default function VentaFormPage() {
       balance: parseFloat(balance.toFixed(2)),
       devuelta: parseFloat(devuelta.toFixed(2)),
     };
-  }, [detallesVenta, formData.monto_Servicios, formData.itbis_Servicios, cobroData]);
+  }, [detallesVenta, formData.monto_Servicios, formData.itbis_Servicios, formData.descuento, formData.tipo, formData.propina_Legal, itbisIncluido, cobroData]);
 
   // ═══ Calcular montos de retención cuando cambien los selects o los montos base ═══
   useEffect(() => {
@@ -390,6 +463,12 @@ export default function VentaFormPage() {
 
   const handleCobroChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
+
+    if (name === 'num_ck' || name === 'ref_transf' || name === 'ref_tarjeta') {
+      setCobroData(prev => ({ ...prev, [name]: value }));
+      return;
+    }
+
     setCobroData(prev => ({
       ...prev,
       [name]: name === 'id_retencion_itbis' || name === 'id_retencion_isr'
@@ -420,38 +499,27 @@ export default function VentaFormPage() {
       const resultado = await ventaApi.firmarYEnviarEcf(idVenta, config.ambiente);
       const data = resultado.data;
       
-      const esConsumoMenor250k = formData.tipo === '32' && calculos.totalVenta <= 250000;
-      
-      if (esConsumoMenor250k) {
-        if (data.estado === 'ACEPTADO') {
-          setMensajeEcf({ 
-            tipo: 'success', 
-            texto: `✅ Comprobante ${ncf} aceptado inmediatamente por la DGII.` 
-          });
-          return true;
-        } else if (data.estado === 'RECHAZADO') {
-          setMensajeEcf({ 
-            tipo: 'error', 
-            texto: `❌ Comprobante ${ncf} rechazado: ${data.mensaje || 'Error desconocido'}` 
-          });
-          return false;
-        }
-      } else {
-        if (data.trackId) {
-          setMensajeEcf({ 
-            tipo: 'success', 
-            texto: `✅ Comprobante ${ncf} enviado a la DGII. TrackID: ${data.trackId}` 
-          });
-          return true;
-        } else {
-          setMensajeEcf({ 
-            tipo: 'error', 
-            texto: `❌ Error al enviar el comprobante ${ncf}: ${data.mensaje || 'Error desconocido'}` 
-          });
-          return false;
-        }
+      const estado = (data.estado ?? '').trim().toUpperCase();
+      if (estado === 'ACEPTADO' || estado === 'ACEPTADO CONDICIONAL') {
+        setMensajeEcf({
+          tipo: 'success',
+          texto: `Comprobante ${ncf} — ${estado}${data.mensaje ? ': ' + data.mensaje : ''}`,
+        });
+        return true;
       }
-      
+
+      if (data.trackId && estado !== 'RECHAZADO' && estado !== 'ERROR') {
+        setMensajeEcf({
+          tipo: 'success',
+          texto: `Comprobante ${ncf} recibido por la DGII. Pendiente de validación. TrackID: ${data.trackId}`,
+        });
+        return true;
+      }
+
+      setMensajeEcf({
+        tipo: 'error',
+        texto: `Comprobante ${ncf}: ${data.mensaje || estado || 'sin confirmación de la DGII'}`,
+      });
       return false;
     } catch (err: any) {
       console.error('❌ Error en facturación electrónica:', err);
@@ -468,6 +536,45 @@ export default function VentaFormPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
+    if (itbisIncluido === null) {
+      return alert('Carga la configuración de ITBIS de la empresa antes de guardar.');
+    }
+
+    if (formData.propina_Legal !== 0) {
+      const esE44 = formData.tipo === '44';
+      if (!['31', '32', '44', '45'].includes(formData.tipo) ||
+          formData.propina_Legal !== 0.1 ||
+          formData.descuento !== 0 || calculos.lineas.some(linea => linea.descuento !== 0)) {
+        return alert('La propina requiere E31, E32, E44 o E45, tasa del 10 % y sin descuentos.');
+      }
+
+      if ((esE44 && calculos.itbis !== 0) || itbisIncluido) {
+        return alert('La propina requiere precios sin ITBIS incluido y, en E44, ITBIS cero.');
+      }
+    }
+
+    if (esDivisa) {
+      if (!tasaValida) return alert('Indica una tasa de cambio positiva.');
+      if (idAvance || (formData.contado === 'N' && calculos.totalCobrado !== 0)) {
+        return alert('En moneda extranjera el anticipo y el cobro inicial de una venta a crédito quedan pendientes.');
+      }
+      if (formData.contado === 'Y' && (calculos.totalCobrado <= 0 || calculos.balance > 0)) {
+        return alert('Registra el cobro completo en la moneda de la venta.');
+      }
+      if (formData.contado === 'Y' && (cobroData.efectivo > 0 || calculos.devuelta > 0)) {
+        return alert('Para cobrar en divisa utiliza cheque, transferencia o tarjeta.');
+      }
+      if (esNcfElectronico(formData.ncf)) {
+        const tasa = formData.tasa ?? 0;
+        if (tasa >= 1000 || Number(tasa.toFixed(4)) !== tasa) {
+          return alert('El e-CF requiere una tasa con hasta tres enteros y cuatro decimales.');
+        }
+        if (calculos.totalRetenciones > 0) {
+          return alert('El e-CF en divisa con retenciones queda pendiente.');
+        }
+      }
+    }
+
     if (esEdicion && tieneCobro) {
       alert('⚠️ Esta venta tiene un cobro registrado y no puede ser modificada.\n\nPara realizar cambios, primero debe eliminar o anular el cobro asociado.');
       return;
@@ -480,10 +587,18 @@ export default function VentaFormPage() {
       return alert('⚠️ Agrega al menos un producto o servicio a la venta');
     }
 
-    if (calculos.totalCobrado === 0 && formData.contado === 'Y') {
+    if (calculos.totalCobrado === 0 && !idAvance && formData.contado === 'Y') {
       if (!window.confirm('⚠️ No has registrado ningún método de pago. ¿Deseas continuar sin cobro?')) {
         return;
       }
+    }
+
+    if (esEdicion && calculos.totalCobrado > 0) {
+      return alert('Para aplicar un pago a una venta guardada, usa el módulo de Cobros.');
+    }
+
+    if (detallesVenta.some(linea => linea.iddetalle_Producto <= 0)) {
+      return alert('Selecciona una presentación válida para cada producto.');
     }
 
     setLoading(true);
@@ -492,7 +607,7 @@ export default function VentaFormPage() {
     setMensajeEcf(null);
 
     try {
-      const detallesMapeados = detallesVenta.map(d => ({
+      const detallesMapeados = detallesVenta.map((d, index) => ({
         iddetalle: d.iddetalle || 0,
         idarticulo: d.iddetalle_Producto,
         codigo: d.codigo,
@@ -500,15 +615,18 @@ export default function VentaFormPage() {
         cantidad: d.cantidad,
         medida: d.medida,
         precio_venta1: d.precio_Venta1,
-        p_itbis: d.p_Itbis,
-        descuento: d.descuento,
-        valor: d.subtotal,
-        itbis: d.itbis,
+        p_itbis: calculos.lineas[index].tasaItbis,
+        descuento: calculos.lineas[index].descuento,
+        desc_Producto: d.descuento,
+        monto_Descuento: calculos.lineas[index].montoDescuento,
+        valor: calculos.lineas[index].base,
+        itbis: calculos.lineas[index].base * (1 - calculos.lineas[index].descuento) * calculos.lineas[index].tasaItbis,
       }));
 
       const finalData: VentaSaveDto = {
         ...formData,
         subtotal: calculos.subtotal,
+        monto_Descuento: calculos.montoDescuento,
         itbis: calculos.itbis,
         detalles: detallesMapeados,
         vencimiento: formData.vencimiento || undefined,
@@ -516,130 +634,31 @@ export default function VentaFormPage() {
       };
 
       let idVenta: number;
-      
       if (esEdicion && id) {
         await ventaApi.update(parseInt(id), finalData);
         idVenta = parseInt(id);
       } else {
-        const ventaRes = await ventaApi.create(finalData, idEmpresa);
-        idVenta = typeof ventaRes.data === 'number' ? ventaRes.data : ventaRes.data;
-      }
-      // ✅ Se registra el cobro si hay algún método de pago O retención ITBIS O retención ISR,
-      // sin importar si la venta es solo bienes, solo servicio, o ambos.
-      if (calculos.totalCobrado > 0) {
-        try {
-          const idDocRes = await cobroApi.getIdDocumento('Venta', formData.ncf);
-          const idDocumento = idDocRes.data;
-
-          if (!idDocumento || idDocumento === 0) {
-            console.warn('⚠️ No se pudo obtener el ID del documento. El cobro no se registrará.');
-          } else {
-            // Tasas seleccionadas (constantes para todas las líneas de este cobro)
-            const retItbisSel = retencionesItbis.find(r => r.idretencion === cobroData.id_retencion_itbis);
-            const retIsrSel = retencionesIsr.find(r => r.idretencion === cobroData.id_retencion_isr);
-            const tasaItbis = retItbisSel?.porcentaje ?? 0;
-            const tasaIsr = retIsrSel?.porcentaje ?? 0;
-
-            // 1. Construir líneas base: bienes + servicio (si aplica)
-            interface LineaBase { monto: number; descuento: number; p_descuento: number; }
-            const lineasBase: LineaBase[] = detallesVenta.map(d => ({
-              monto: d.subtotal + d.itbis,
-              descuento: d.subtotal * d.descuento,
-              p_descuento: d.descuento,
-            }));
-
-            if (formData.monto_Servicios > 0) {
-              lineasBase.push({
-                monto: formData.monto_Servicios + formData.itbis_Servicios,
-                descuento: 0,
-                p_descuento: 0,
-              });
-            }
-
-            // Fallback: si por algún motivo no hay bienes ni servicio pero sí hay cobro
-            // (ej. solo retención sin ítems), garantizar al menos una línea
-            if (lineasBase.length === 0) {
-              lineasBase.push({
-                monto: calculos.totalVenta,
-                descuento: 0,
-                p_descuento: 0,
-              });
-            }
-
-            const montoTotalLineas = lineasBase.reduce((sum, l) => sum + l.monto, 0);
-
-            // 2. Repartir retenciones proporcionalmente entre las líneas,
-            //    ajustando la última línea para cuadrar exacto (evita descuadres de centavos)
-            let acumItbis = 0;
-            let acumIsr = 0;
-
-            const detallesCobro: DetalleCobroSaveDto[] = lineasBase.map((l, idx) => {
-              const esUltima = idx === lineasBase.length - 1;
-              let itrLinea: number;
-              let isrLinea: number;
-
-              if (esUltima) {
-                itrLinea = parseFloat((cobroData.retencion_itbis - acumItbis).toFixed(2));
-                isrLinea = parseFloat((cobroData.retencion_isr - acumIsr).toFixed(2));
-              } else {
-                const proporcion = montoTotalLineas > 0 ? l.monto / montoTotalLineas : 0;
-                itrLinea = parseFloat((cobroData.retencion_itbis * proporcion).toFixed(2));
-                isrLinea = parseFloat((cobroData.retencion_isr * proporcion).toFixed(2));
-                acumItbis += itrLinea;
-                acumIsr += isrLinea;
-              }
-
-              return {
-                iddetalle: 0,
-                iddocumento: idDocumento,
-                balance: l.monto,
-                p_descuento: l.p_descuento,
-                descuento: l.descuento,
-                idretencion_ITBIS: cobroData.id_retencion_itbis ?? 0,
-                idretencion_ISR: cobroData.id_retencion_isr ?? 0,
-                p_isr: tasaIsr,
-                p_itr: tasaItbis,
-                isr: isrLinea,
-                itr: itrLinea,
-                interes: 0,
-                cargos: 0,
-                monto: l.monto,
-              };
-            });
-
-            const codigoCobro = `RC-${Date.now().toString().slice(-7)}`;
-
-            const cobroPayload: CobroSaveDto = {
-              codigo: codigoCobro,
-              no_Cuota: 0,
-              fecha: formData.fecha,
-              idcliente: formData.idcliente,
-              balance: calculos.totalVenta,
-              descuento: 0,
-              retencion_ITBIS: cobroData.retencion_itbis,
-              retencion_ISR: cobroData.retencion_isr,
-              efectivo: cobroData.efectivo,
-              cheque: cobroData.cheque,
-              banco_Ck: cobroData.banco_ck,
-              num_Ck: cobroData.num_ck,
-              transferencia: cobroData.transferencia,
-              banco_Transf: cobroData.banco_transf,
-              ref_Transf: cobroData.ref_transf,
-              tarjeta: cobroData.tarjeta,
-              tipo_Tarjeta: cobroData.tipo_tarjeta,
-              ref_Tarjeta: cobroData.ref_tarjeta,
-              devuelta: calculos.devuelta,
-              detalles: detallesCobro,
-            };
-
-            await cobroApi.create(cobroPayload);
-            console.log('✅ Cobro y Detalle_Cobro1 registrados correctamente');
-          }
-        } catch (cobroErr: any) {
-          console.error('❌ Error al procesar el cobro:', cobroErr);
-          alert('⚠️ La venta se guardó, pero hubo un error al registrar el cobro: ' + 
-            (cobroErr.response?.data?.message || cobroErr.message));
-        }
+        const pago = calculos.totalCobrado > 0 ? {
+          efectivo: cobroData.efectivo,
+          cheque: cobroData.cheque,
+          banco_Ck: cobroData.banco_ck,
+          num_Ck: cobroData.num_ck,
+          transferencia: cobroData.transferencia,
+          banco_Transf: cobroData.banco_transf,
+          ref_Transf: cobroData.ref_transf,
+          tarjeta: cobroData.tarjeta,
+          tipo_Tarjeta: cobroData.tipo_tarjeta,
+          ref_Tarjeta: cobroData.ref_tarjeta,
+          retencion_ITBIS: cobroData.retencion_itbis,
+          retencion_ISR: cobroData.retencion_isr,
+          idretencion_ITBIS: cobroData.id_retencion_itbis,
+          idretencion_ISR: cobroData.id_retencion_isr,
+          tasaRetencionITBIS: retencionesItbis.find(r => r.idretencion === cobroData.id_retencion_itbis)?.porcentaje ?? 0,
+          tasaRetencionISR: retencionesIsr.find(r => r.idretencion === cobroData.id_retencion_isr)?.porcentaje ?? 0,
+          devuelta: calculos.devuelta,
+        } : undefined;
+        const { data } = await ventaApi.create({ ...finalData, cobro: pago, idAvance }, idEmpresa);
+        idVenta = data;
       }
 
       const esElectronico = esNcfElectronico(formData.ncf);
@@ -681,6 +700,7 @@ export default function VentaFormPage() {
   };
 
   const handleClienteSelect = (cliente: ClienteDto) => {
+    setIdAvance(undefined);
     setClienteSeleccionado(cliente);
     const terminoCliente = terminos.find(t => t.idtermino === cliente.termino);
     const esContado = cliente.termino === 1 || terminoCliente?.nombre.toLowerCase().includes('contado') || false;
@@ -708,6 +728,7 @@ export default function VentaFormPage() {
   };
 
   const handleRemoveCliente = () => {
+    setIdAvance(undefined);
     setClienteSeleccionado(null);
     setFormData(prev => ({
       ...prev,
@@ -724,7 +745,9 @@ export default function VentaFormPage() {
   };
 
   const formatMoney = (v: number) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(v);
+    esDivisa
+      ? `${moneda?.abreviatura ?? ''} ${v.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(v);
 
   const getNombreBanco = (codigo: number | null | undefined) => {
     if (!codigo) return 'N/A';
@@ -822,6 +845,36 @@ export default function VentaFormPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
+           <fieldset className="flex flex-wrap items-end gap-3 rounded-lg border bg-white p-3">
+             <legend className="px-1 text-sm font-semibold">Moneda de la venta</legend>
+             <label className="grid gap-1 text-xs">
+               Moneda
+               <select className="rounded border px-2 py-1" value={idMoneda}
+                 disabled={bloquearMoneda || monedas.length === 0}
+                 onChange={e => {
+                  const idmoneda = Number(e.target.value);
+                  setAvisoMoneda('');
+                  setFormData(prev => ({ ...prev, idmoneda, tasa: idmoneda === 1 ? 1 : null }));
+                 }}>
+                 {!monedas.some(m => m.idmoneda === 1) && <option value={1}>DOP</option>}
+                 {esDivisa && !moneda && <option value={idMoneda}>Moneda {idMoneda}</option>}
+                 {monedas.map(m => <option key={m.idmoneda} value={m.idmoneda}>{m.abreviatura} · {m.nombre}</option>)}
+               </select>
+             </label>
+             {esDivisa && (
+               <label className="grid gap-1 text-xs">
+                 Tasa (DOP por unidad)
+                 <input className="rounded border px-2 py-1" type="number" min="0.00000001" step="0.00000001"
+                  value={formData.tasa ?? ''} disabled={bloquearMoneda || buscandoTasa}
+                  onChange={e => {
+                    const tasa = e.target.value === '' ? null : Number(e.target.value);
+                    setFormData(prev => ({ ...prev, tasa }));
+                  }} />
+               </label>
+             )}
+             {buscandoTasa && <p role="status" className="text-xs">Consultando tasa…</p>}
+             {avisoMoneda && <p role="status" className="text-xs">{avisoMoneda}</p>}
+           </fieldset>
           {error && (
             <div className="p-2 bg-red-50 border-l-4 border-red-500 rounded text-xs text-red-700">
               ⚠️ {error}
@@ -849,8 +902,11 @@ export default function VentaFormPage() {
                   name="fecha"
                   required
                   value={formData.fecha}
-                  onChange={handleChange}
-                  disabled={tieneCobro}
+                  onChange={e => {
+                    const fecha = e.target.value;
+                    setFormData(prev => ({ ...prev, fecha, tasa: esDivisa ? null : prev.tasa }));
+                  }}
+                  disabled={tieneCobro || (esDivisa && bloquearMoneda)}
                   className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
                 />
               </div>
@@ -901,7 +957,7 @@ export default function VentaFormPage() {
                     {clienteSeleccionado.telefono && (
                       <span>📞 {clienteSeleccionado.telefono}</span>
                     )}
-                    {clienteSeleccionado.limite > 0 && (
+                    {!esDivisa && clienteSeleccionado.limite > 0 && (
                       <span>💳 Límite: {formatMoney(clienteSeleccionado.limite)}</span>
                     )}
                   </div>
@@ -1061,18 +1117,45 @@ export default function VentaFormPage() {
             </div>
 
             <div className="p-4">
-              {activeTab === 'bienes' && (
+              <div className="mb-3 flex flex-wrap gap-3">
+                <label className="text-xs">
+                  Número de orden
+                  <input name="no_Orden" maxLength={15} value={formData.no_Orden ?? ''}
+                    onChange={handleChange} disabled={tieneCobro}
+                    className="ml-2 rounded border border-gray-200 px-2 py-1" />
+                </label>
+                <label className="text-xs">
+                  Descuento global (%)
+                  <input type="number" min={0} max={100} step="any"
+                    value={Number((formData.descuento * 100).toFixed(8))}
+                    onChange={e => setFormData(prev => ({
+                      ...prev, descuento: Math.max(0, Math.min(100, Number(e.target.value))) / 100,
+                    }))} disabled={tieneCobro}
+                    className="ml-2 w-24 rounded border border-gray-200 px-2 py-1" />
+                </label>
+              </div>
+              {activeTab === 'bienes' && tasaValida && (
                 <DetalleDocumentoTable
+                  tasaConversionCatalogo={esDivisa ? formData.tasa ?? 1 : 1}
                   tipoDocumento="venta"
                   idDocumento={esEdicion && id ? parseInt(id) : null}
-                  detalles={detallesVenta}
+                  detalles={detallesVenta.map((detalle, index) => {
+                    const linea = calculos.lineas[index];
+                    const itbis = (linea.base - linea.montoDescuento) * linea.tasaItbis;
+                    return {
+                      ...detalle,
+                      subtotal: linea.base,
+                      itbis,
+                      total: linea.base - linea.montoDescuento + itbis,
+                    };
+                  })}
                   onDetailsChange={tieneCobro ? () => {} : setDetallesVenta}
                   idEmpresa={idEmpresa}
                   titulo="Productos Vendidos"
                 />
               )}
 
-              {activeTab === 'servicios' && (
+              {activeTab === 'servicios' && tasaValida && (
                 <div className="space-y-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-gray-700 uppercase mb-0.5">
@@ -1138,6 +1221,14 @@ export default function VentaFormPage() {
 
               {activeTab === 'cobro' && (
                 <div className="space-y-4">
+                  {!esEdicion && (
+                    <label className="block text-xs">
+                      ID del avance a aplicar (opcional, saldo completo)
+                      <input type="number" min={1} step={1} value={idAvance ?? ''}
+                        onChange={e => setIdAvance(Number(e.target.value) || undefined)}
+                        className="ml-2 w-28 rounded border border-gray-200 px-2 py-1" />
+                    </label>
+                  )}
                   <div className={`px-3 py-2 rounded-lg text-xs font-medium ${
                     tieneCobro
                       ? 'bg-red-50 border border-red-200 text-red-700'
@@ -1257,32 +1348,13 @@ export default function VentaFormPage() {
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-gray-700 uppercase mb-0.5">
-                          Banco Transf.
-                        </label>
-                        {tieneCobro ? (
-                          <input
-                            type="text"
-                            value={getNombreBanco(cobroData.banco_transf)}
-                            readOnly
-                            className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-100 text-gray-700"
-                          />
-                        ) : (
-                          <select
-                            name="banco_transf"
-                            value={cobroData.banco_transf || ''}
-                            onChange={handleCobroChange}
-                            className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none bg-white"
-                          >
-                            <option value="">Seleccionar...</option>
-                            <option value="1">APAP</option>
-                            <option value="2">BANCO DE RESERVAS</option>
-                            <option value="3">BANCO POPULAR</option>
-                            <option value="4">BHD LEÓN</option>
-                          </select>
-                        )}
-                      </div>
+                      <CuentaTransferenciaSelect
+                        value={cobroData.banco_transf}
+                        onChange={handleCobroChange}
+                        monedaCobro={idMoneda}
+                        requerida={cobroData.transferencia > 0}
+                        soloLectura={tieneCobro}
+                      />
 
                       <div className="md:col-span-2">
                         <label className="block text-[11px] font-semibold text-gray-700 uppercase mb-0.5">
@@ -1501,6 +1573,19 @@ export default function VentaFormPage() {
               <div className="bg-gradient-to-br from-emerald-600 to-emerald-700 rounded-lg p-3 shadow-lg">
                 <p className="text-[10px] text-emerald-100 uppercase font-semibold mb-1">Total</p>
                 <p className="text-2xl font-bold text-white font-mono">{formatMoney(calculos.totalVenta)}</p>
+                <label className="mt-2 flex items-center gap-2 text-sm text-white">
+                  <input
+                    type="checkbox"
+                    checked={formData.propina_Legal === 0.1}
+                    disabled={formData.propina_Legal === 0 &&
+                      (!['31', '32', '44', '45'].includes(formData.tipo) || itbisIncluido !== false)}
+                    onChange={event => {
+                      const tasa = event.currentTarget.checked ? 0.1 : 0;
+                      setFormData(prev => ({ ...prev, propina_Legal: tasa }));
+                    }}
+                  />
+                  Propina legal (10 %): {formatMoney(calculos.propina)}
+                </label>
               </div>
             </div>
           </div>

@@ -11,6 +11,8 @@ interface EcfDatosDto {
   fechaFirma: string | null;
   ambiente: number;
   estadoEcf: string | null;
+  montoTotal: number | null;
+  tieneResumen: boolean;
 }
 
 export default function FacturaPrintPage() {
@@ -32,8 +34,22 @@ export default function FacturaPrintPage() {
 
   // ═══ FUNCIONES HELPER ═══
   const formatMoney = (value: number | null | undefined) => {
-    if (value == null || isNaN(value)) return 'RD$ 0.00';
-    return new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(value);
+    const moneda = pago?.moneda || ((pago?.idmoneda ?? 0) > 1 ? 'Divisa' : '');
+    if (!moneda && (cabecera?.idmoneda ?? 1) > 1)
+      return (value ?? 0).toLocaleString('es-DO', { minimumFractionDigits: 2 });
+    return moneda && moneda !== 'DOP'
+      ? `${moneda} ${(value ?? 0).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(value ?? 0);
+  };
+
+  const formatFactura = (value: number | null | undefined) => {
+    const codigo = cabecera?.moneda?.trim().toUpperCase();
+    const moneda = (cabecera?.idmoneda ?? 1) > 1 ? codigo || 'Divisa' : 'DOP';
+    const monto = value != null && Number.isFinite(value) ? value : 0;
+    if (moneda === 'DOP') {
+      return new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(monto);
+    }
+    return `${moneda} ${monto.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   const formatDate = (dateStr: string | undefined) => {
@@ -98,7 +114,8 @@ export default function FacturaPrintPage() {
     
     const rncEmisor = empresa.rnc?.replace(/-/g, '') || '';
     const rncComprador = cabecera.num_Documento?.replace(/-/g, '') || '';
-    const montoTotal = Math.round(cabecera.total * 100) / 100;
+    const montoTotal = ecfDatos.montoTotal;
+    if (montoTotal == null || !ecfDatos.codigoSeguridad || !ecfDatos.fechaFirma) return null;
     const codigoSeguridad = ecfDatos.codigoSeguridad || '';
     const ambienteNombre = getNombreAmbiente(ecfDatos.ambiente);
     const fechaEmision = new Date(cabecera.fecha).toLocaleDateString('es-DO', { 
@@ -108,23 +125,7 @@ export default function FacturaPrintPage() {
       ? formatFechaFirma(ecfDatos.fechaFirma).replace(' ', '%20')
       : '';
 
-    // Calcular Gravado + Exento (para determinar si es consumo ≤ 250k)
-    const gravado = cabecera.subtotal || 0;
-    const exento = 0; // Ajustar si tienes campo de exento
-    const totalGravadoExento = gravado + exento;
-
-    console.log('✅ QR: Generando URL con datos:', {
-      ncf,
-      rncEmisor,
-      codigoSeguridad,
-      ambiente: ambienteNombre,
-      montoTotal,
-      totalGravadoExento
-    });
-
-    // ✅ LÓGICA IGUAL AL DESKTOP
-    if (ncf.includes('E32') && totalGravadoExento <= 250000) {
-      // Consumo ≤ 250k - URL simplificada
+    if (ncf.startsWith('E32') && ecfDatos.tieneResumen) {
       return `https://fc.dgii.gov.do/${ambienteNombre}/consultatimbrefc?rncemisor=${rncEmisor}&encf=${ncf}&montototal=${montoTotal.toFixed(2)}&codigoseguridad=${encodeURIComponent(codigoSeguridad)}`;
     } else {
       // Crédito Fiscal, NC, ND, Consumo > 250k - URL completa
@@ -181,13 +182,8 @@ export default function FacturaPrintPage() {
 
         // 3. Cargar detalles
         if (cabRes.data?.idventa1) {
-          try {
-            const detRes = await ventaApi.getFacturaDetalle(cabRes.data.idventa1);
-            setDetalles(detRes.data || []);
-            console.log('✅ Detalles cargados:', detRes.data?.length || 0);
-          } catch (err: any) {
-            console.warn('⚠️ Error cargando detalles:', err.message);
-          }
+          const detRes = await ventaApi.getFacturaDetalle(cabRes.data.idventa1);
+          setDetalles(detRes.data || []);
         }
 
         // 4. ✅ NUEVO: Cargar datos ECF (CRÍTICO para QR)
@@ -207,14 +203,7 @@ export default function FacturaPrintPage() {
           } catch (err: any) {
             console.error('❌ ERROR CRÍTICO: No se pudieron cargar datos ECF:', err.message);
             console.error('❌ Detalle del error:', err.response?.data || err);
-            // Crear datos dummy para debugging
-            setEcfDatos({
-              secuencia: noFactura,
-              codigoSeguridad: 'DEBUG',
-              fechaFirma: new Date().toISOString(),
-              ambiente: 0,
-              estadoEcf: 'ERROR'
-            });
+            setEcfDatos(null);
           }
         } else {
           console.log('ℹ️ No es comprobante electrónico, no se cargan datos ECF');
@@ -225,7 +214,9 @@ export default function FacturaPrintPage() {
         console.error('❌ Detalle:', err.response?.data || err.message);
         
         const errorMsg = err.response?.data?.message || err.message || 'Error desconocido al cargar la factura';
-        setError(`Error al cargar: ${errorMsg}`);
+        setError(err.response?.status === 403
+          ? 'No tienes permiso para imprimir facturas de ventas.'
+          : `Error al cargar: ${errorMsg}`);
       } finally {
         setLoading(false);
         console.log('✅ Carga finalizada');
@@ -267,12 +258,16 @@ export default function FacturaPrintPage() {
     const retencionISR = pago?.retencion_ISR || 0;
     const totalRetenciones = retencionITBIS + retencionISR;
 
-    const totalCobrado = totalMetodosPago + totalRetenciones;
-    const diferencia = total - totalCobrado;
+    const devueltaGuardada = pago?.devuelta ?? 0;
+    const totalCobrado = totalMetodosPago + totalRetenciones - devueltaGuardada;
+    const mismaMoneda = !pago || (pago.idmoneda ?? 0) === (cabecera?.idmoneda || 1)
+      || (pago.idmoneda == null && (cabecera?.idmoneda || 1) === 1);
+    const diferencia = mismaMoneda ? total - totalCobrado : 0;
 
     // Si no hay pago, diferencia = total completo -> balance pendiente = total
     const balance = diferencia > 0 ? diferencia : 0;
-    const devuelta = diferencia < 0 ? Math.abs(diferencia) : 0;
+    const devuelta = mismaMoneda && devueltaGuardada > 0
+      ? devueltaGuardada : diferencia < 0 ? Math.abs(diferencia) : 0;
 
     const formasPago: string[] = [];
     if (pago?.efectivo && pago.efectivo > 0) formasPago.push(`Efectivo: ${formatMoney(pago.efectivo)}`);
@@ -282,6 +277,7 @@ export default function FacturaPrintPage() {
 
     return {
       tienePago: totalCobrado > 0,
+      mismaMoneda,
       totalMetodosPago,
       totalRetenciones,
       retencionITBIS,
@@ -303,6 +299,12 @@ export default function FacturaPrintPage() {
     <div className="min-h-screen bg-gray-100 py-4">
       
       {/* Botones de acción */}
+      {ecfDatos?.montoTotal != null && (cabecera.idmoneda ?? 1) <= 1 &&
+        Math.abs(ecfDatos.montoTotal - cabecera.total) >= 0.009 && (
+        <p role="alert" className="mx-auto mb-4 max-w-4xl rounded bg-amber-100 p-3 text-sm text-amber-900">
+          El total de la venta difiere del XML firmado. El QR usa el monto del XML.
+        </p>
+      )}
       <div className="no-print max-w-4xl mx-auto mb-4 flex justify-between items-center px-4">
         <button onClick={() => navigate(-1)} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm font-medium transition-colors">
           ← Volver
@@ -326,6 +328,14 @@ export default function FacturaPrintPage() {
 
       {/* ═══ HOJA DE IMPRESIÓN ═══ */}
       <div className="print-area max-w-4xl mx-auto bg-white shadow-lg p-8 text-sm text-gray-800">
+        {(cabecera.idmoneda ?? 0) > 1 && (
+          <p className="mb-3 text-xs text-gray-700">
+            Moneda: {cabecera.moneda || 'Divisa'}
+            {cabecera.tasa != null && cabecera.tasa > 0 && (
+              <> · Tasa: {cabecera.tasa.toLocaleString('es-DO', { maximumFractionDigits: 8 })} DOP por unidad</>
+            )}
+          </p>
+        )}
         
         {/* 1. ENCABEZADO DE LA EMPRESA */}
         <div className="flex justify-between items-start border-b-2 border-emerald-100 pb-4 mb-6">
@@ -417,12 +427,12 @@ export default function FacturaPrintPage() {
                     </td>
                     <td className="p-2 text-right">{det.cantidad}</td>
                     <td className="p-2 text-gray-600">{det.medida}</td>
-                    <td className="p-2 text-right font-mono">{formatMoney(det.precio_Venta1)}</td>
+                    <td className="p-2 text-right font-mono">{formatFactura(det.precio_Venta1)}</td>
                     <td className="p-2 text-right text-gray-600">
                       {det.descuento > 0 ? `${(det.descuento * 100).toFixed(0)}%` : '-'}
                     </td>
-                    <td className="p-2 text-right font-mono font-medium">{formatMoney(det.importe)}</td>
-                    <td className="p-2 text-right font-mono">{formatMoney(det.itbis)}</td>
+                    <td className="p-2 text-right font-mono font-medium">{formatFactura(det.importe)}</td>
+                    <td className="p-2 text-right font-mono">{formatFactura(det.itbis)}</td>
                   </tr>
                 );
               })
@@ -435,30 +445,30 @@ export default function FacturaPrintPage() {
           <div className="w-72 space-y-1 text-xs">
             <div className="flex justify-between py-1 border-b border-gray-200">
               <span className="font-semibold text-gray-600">Subtotal:</span>
-              <span className="font-mono">{formatMoney(cabecera.subtotal)}</span>
+              <span className="font-mono">{formatFactura(cabecera.subtotal)}</span>
             </div>
             
             {cabecera.descuento > 0 && (
               <div className="flex justify-between py-1 border-b border-gray-200 text-red-600">
                 <span className="font-semibold">Descuento:</span>
-                <span className="font-mono">- {formatMoney(cabecera.descuento)}</span>
+                <span className="font-mono">- {formatFactura(cabecera.descuento)}</span>
               </div>
             )}
             
             <div className="flex justify-between py-1 border-b border-gray-200">
               <span className="font-semibold text-gray-600">ITBIS:</span>
-              <span className="font-mono">{formatMoney(cabecera.itbis)}</span>
+              <span className="font-mono">{formatFactura(cabecera.itbis)}</span>
             </div>
             
             {cabecera.propina_Legal > 0 && (
               <div className="flex justify-between py-1 border-b border-gray-200">
                 <span className="font-semibold text-gray-600">Propina Legal (10%):</span>
-                <span className="font-mono">{formatMoney(cabecera.propina_Legal)}</span>
+                <span className="font-mono">{formatFactura(cabecera.propina_Legal)}</span>
               </div>
             )}
             <div className="flex justify-between py-2 bg-emerald-50 px-3 rounded font-bold text-base text-emerald-800 mt-2 border-t-2 border-emerald-700">
               <span>TOTAL A PAGAR:</span>
-              <span className="font-mono">{formatMoney(cabecera.total)}</span>
+              <span className="font-mono">{formatFactura(cabecera.total)}</span>
             </div>
 
             {/* Retenciones - solo si tienen valor */}
@@ -476,7 +486,9 @@ export default function FacturaPrintPage() {
             )}
 
             {/* Balance o Devuelta */}
-            {calculosPago.devuelta > 0 ? (
+            {!calculosPago.mismaMoneda ? (
+              <p className="py-1 text-gray-600">Consulta el saldo aplicado en Cobros.</p>
+            ) : calculosPago.devuelta > 0 ? (
               <div className="flex justify-between py-2 bg-blue-50 px-3 rounded font-bold text-sm text-blue-800 mt-2">
                 <span>DEVUELTA / CAMBIO:</span>
                 <span className="font-mono">{formatMoney(calculosPago.devuelta)}</span>
@@ -484,7 +496,7 @@ export default function FacturaPrintPage() {
             ) : (
               <div className="flex justify-between py-2 bg-red-50 px-3 rounded font-bold text-sm text-red-800 mt-2">
                 <span>BALANCE:</span>
-                <span className="font-mono">{formatMoney(calculosPago.balance)}</span>
+                <span className="font-mono">{pago ? formatMoney(calculosPago.balance) : formatFactura(calculosPago.balance)}</span>
               </div>
             )}
           </div>

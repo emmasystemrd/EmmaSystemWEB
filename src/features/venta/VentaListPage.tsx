@@ -21,6 +21,8 @@ export default function VentaListPage() {
   const [pendientes, setPendientes] = useState<VentaPendienteDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [sincronizando, setSincronizando] = useState<number | null>(null);
+  const [mensajeDgii, setMensajeDgii] = useState('');
   const [textoBusqueda, setTextoBusqueda] = useState('');
 
   // ═══ Estados de paginación ═══
@@ -156,9 +158,13 @@ const cargarDatos = async () => {
       v.estadoEcf.toUpperCase() === 'PENDIENTE' || 
       v.estadoEcf.toUpperCase() === 'EN PROCESO'
     ).length;
-    const montoTotal = ventas.reduce((sum, v) => sum + (v.total || 0), 0);
+    const totalesPorMoneda = new Map<string, number>();
+    for (const venta of ventas) {
+      const moneda = venta.moneda || ((venta.idmoneda ?? 1) > 1 ? `Moneda ${venta.idmoneda}` : 'DOP');
+      totalesPorMoneda.set(moneda, (totalesPorMoneda.get(moneda) ?? 0) + (venta.total || 0));
+    }
     
-    return { total, aceptadas, rechazadas, pendientes, montoTotal };
+    return { total, aceptadas, rechazadas, pendientes, totalesPorMoneda };
   }, [ventas]);
 
   // ═══ Eliminar venta ═══
@@ -175,14 +181,27 @@ const cargarDatos = async () => {
   };
 
   // ═══ Formateadores ═══
-  const formatMoney = (value: number | null | undefined): string => {
-    if (value == null || isNaN(value)) return 'RD$ 0.00';
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
+  const formatMoney = (value: number | null | undefined, moneda = 'DOP'): string => {
+    const monto = value != null && Number.isFinite(value) ? value : 0;
+    const codigo = moneda.trim().toUpperCase();
+    if (codigo === 'DOP')
+      return new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(monto);
+    return `${moneda} ${monto.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const sincronizarEcf = async (venta: VentaListadoDto) => {
+    setSincronizando(venta.idventa1);
+    setMensajeDgii('');
+    try {
+      const { data } = await ventaApi.sincronizarEstadoEcf(venta.idventa1);
+      setVentas(prev => prev.map(item => item.idventa1 === venta.idventa1
+        ? { ...item, estadoEcf: data.estadoEcf } : item));
+      setMensajeDgii(`${venta.ncf} · ${[data.estadoEcf, data.codigo, data.mensaje].filter(Boolean).join(' · ')}`);
+    } catch (err: any) {
+      setMensajeDgii(err.response?.data?.message || 'No se pudo consultar el estado del comprobante.');
+    } finally {
+      setSincronizando(null);
+    }
   };
 
   const formatDate = (date: string) => {
@@ -326,7 +345,9 @@ const rangoFin = Math.min(currentPage * pageSize, totalMostrado);
       </div>
       <div className="text-3xl opacity-50">📊</div>
     </div>
-    <p className="text-xs mt-2 opacity-90">{formatMoney(stats.montoTotal)}</p>
+    {Array.from(stats.totalesPorMoneda, ([moneda, total]) => (
+      <p key={moneda} className="text-xs mt-2 opacity-90">{formatMoney(total, moneda)}</p>
+    ))}
   </button>
   
   {/* Aceptadas */}
@@ -570,6 +591,7 @@ const rangoFin = Math.min(currentPage * pageSize, totalMostrado);
             )}
           </div>
 
+          {mensajeDgii && <p role="status" className="mb-3 rounded bg-blue-50 p-3 text-sm">{mensajeDgii}</p>}
           {error && (
             <div className="m-4 p-3 bg-red-50 border-l-4 border-red-500 rounded-lg text-xs text-red-700 flex items-center gap-2">
               <span className="text-lg">⚠️</span>
@@ -669,13 +691,20 @@ const rangoFin = Math.min(currentPage * pageSize, totalMostrado);
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-3 text-right font-mono text-gray-700">{formatMoney(v.subtotal)}</td>
-                            <td className="px-3 py-3 text-right font-mono text-gray-700">{formatMoney(v.itbis)}</td>
+                            <td className="px-3 py-3 text-right font-mono text-gray-700">{formatMoney(v.subtotal, v.moneda || ((v.idmoneda ?? 1) > 1 ? `Moneda ${v.idmoneda}` : 'DOP'))}</td>
+                            <td className="px-3 py-3 text-right font-mono text-gray-700">{formatMoney(v.itbis, v.moneda || ((v.idmoneda ?? 1) > 1 ? `Moneda ${v.idmoneda}` : 'DOP'))}</td>
                             <td className="px-3 py-3 text-right font-mono font-bold text-green-700 text-sm">
-                              {formatMoney(v.total)}
+                              {formatMoney(v.total, v.moneda || ((v.idmoneda ?? 1) > 1 ? `Moneda ${v.idmoneda}` : 'DOP'))}
                             </td>
                             <td className="px-3 py-3">
                               <div className="flex justify-center gap-1">
+                                {v.estadoEcf?.trim().toUpperCase() === 'EN PROCESO' && (
+                                  <button type="button" disabled={sincronizando !== null}
+                                    onClick={() => void sincronizarEcf(v)}
+                                    className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-700 disabled:opacity-50">
+                                    {sincronizando === v.idventa1 ? 'Consultando…' : 'Consultar DGII'}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => navigate(`/ventas/${v.idventa1}/editar`)}
                                   className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded transition-colors"
@@ -820,7 +849,7 @@ const rangoFin = Math.min(currentPage * pageSize, totalMostrado);
                         </td>
                         <td className="px-3 py-3 text-center">
                           <button
-                            onClick={() => navigate(`/ventas/cobrar/${p.idventa}`)}
+                            onClick={() => navigate(`/clientes/cobros/nuevo?ventaId=${p.idventa}`)}
                             className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-[10px] font-bold transition-all shadow-sm hover:shadow"
                           >
                             💵 Cobrar

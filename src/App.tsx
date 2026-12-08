@@ -12,6 +12,8 @@ import DashboardPage from './features/dashboard/DashboardPage';
 
 // Módulo: Clientes
 import ClienteListPage from './features/clientes/ClienteListPage';
+import ProveedorListPage from './features/proveedor/ProveedorListPage';
+import ProveedorFormPage from './features/proveedor/ProveedorFormPage';
 import ClienteFormPage from './features/clientes/ClienteFormPage';
 
 // Módulo: Artículos e Inventario
@@ -32,9 +34,16 @@ import CotizacionFormPage from './features/cotizacion/cotizacionFormPage';
 // Lazy loading para componentes pesados
 const VentaFormPage = lazy(() => import('./features/venta/VentaFormPage'));
 const VentaListPage = lazy(() => import('./features/venta/VentaListPage'));
+const CompraFormPage = lazy(() => import('./features/compra/CompraFormPage'));
+const CompraImpresionPage = lazy(() => import('./features/compra/CompraImpresionPage'));
+const CompraConsultaPage = lazy(() => import('./features/compra/CompraConsultaPage'));
+const CompraListPage = lazy(() => import('./features/compra/CompraListPage'));
 // Lazy loading para componentes pesados
 const CobroFormPage = lazy(() => import('./features/cobro/CobroFormPage'));
 const CobroListPage = lazy(() => import('./features/cobro/CobroListPage'));
+const NotaCreditoNuevaPage = lazy(() => import('./features/nota/NotaCreditoNuevaPage'));
+const NotaCreditoPrintPage = lazy(() => import('./features/nota/NotaCreditoPrintPage'));
+const NotaCreditoListPage = lazy(() => import('./features/nota/NotaCreditoListPage'));
 import VentaReportPage from './features/venta/VentaReportPage';
 import ArticuloReportPage from './features/articulo/ArticuloReportPage';
 import VentaDepartamentoReportPage from './features/reportes/VentaDepartamentoReportPage';
@@ -100,6 +109,9 @@ function App() {
 
             {/* Módulo: Clientes */}
             <Route path="/clientes" element={<ClienteListPage />} />
+            <Route path="/proveedores" element={<ProveedorListPage />} />
+            <Route path="/proveedores/nuevo" element={<ProveedorFormPage key="nuevo" />} />
+            <Route path="/proveedores/editar/:id" element={<ProveedorFormPage key="editar" />} />
             <Route path="/clientes/nuevo" element={<ClienteFormPage />} />
             <Route path="/clientes/editar/:id" element={<ClienteFormPage />} />
 
@@ -134,6 +146,11 @@ function App() {
             <Route path="/conduces/editar/:id" element={<ConduceFormPage />} />
 
             {/* ✅ CORRECTO: Suspense DENTRO del element */}
+            <Route path="/compras/:id/editar" element={<Suspense fallback={<p>Cargando compra…</p>}><CompraFormPage /></Suspense>} />
+            <Route path="/compras/nueva" element={<Suspense fallback={<p>Cargando compra…</p>}><CompraFormPage /></Suspense>} />
+            <Route path="/compras/:id/imprimir" element={<Suspense fallback={<p>Cargando comprobante…</p>}><CompraImpresionPage /></Suspense>} />
+            <Route path="/compras/:id" element={<Suspense fallback={<p>Cargando compra…</p>}><CompraConsultaPage /></Suspense>} />
+            <Route path="/compras" element={<Suspense fallback={<p>Cargando compras…</p>}><CompraListPage /></Suspense>} />
             <Route path="/ventas" element={
               <Suspense fallback={<div className="p-8 text-center">Cargando ventas...</div>}>
                 <VentaListPage />
@@ -151,6 +168,26 @@ function App() {
             } />
 
                         {/* ✅ CORRECTO: Suspense DENTRO del element */}
+            <Route path="/clientes/notas-credito/nueva" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando nota de crédito...</div>}>
+                <NotaCreditoNuevaPage />
+              </Suspense>
+            } />
+            <Route path="/clientes/notas-credito/:id/editar" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando nota de crédito...</div>}>
+                <NotaCreditoNuevaPage key="editar-nota" />
+              </Suspense>
+            } />
+            <Route path="/clientes/notas-credito/:id/imprimir" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando impresión...</div>}>
+                <NotaCreditoPrintPage />
+              </Suspense>
+            } />
+            <Route path="/clientes/notas-credito" element={
+              <Suspense fallback={<div className="p-8 text-center">Cargando notas de crédito...</div>}>
+                <NotaCreditoListPage />
+              </Suspense>
+            } />
             <Route path="/clientes/cobros" element={
               <Suspense fallback={<div className="p-8 text-center">Cargando cobros...</div>}>
                 <CobroListPage />

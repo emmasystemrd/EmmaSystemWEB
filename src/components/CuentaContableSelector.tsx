@@ -6,12 +6,14 @@ interface Props {
   onChange: (codigo: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  api?: typeof cuentaContableApi;
 }
 
 export default function CuentaContableSelector({
   value,
   onChange,
   disabled = false,
+  api = cuentaContableApi,
   placeholder = 'Buscar cuenta contable...'
 }: Props) {
   const [texto, setTexto] = useState('');
@@ -35,53 +37,62 @@ export default function CuentaContableSelector({
   // 📥 Cargar cuenta inicial si ya hay un valor
   // ═══════════════════════════════════════════════════════════════
   useEffect(() => {
-    if (value && !cuentaSeleccionada) {
-      cuentaContableApi.buscar(value)
-        .then(({ data }) => {
-          const cuenta = data.find(c => c.num_Cuenta === value);
-          if (cuenta) {
-            setCuentaSeleccionada(cuenta);
-            setTexto(`${cuenta.num_Cuenta} - ${cuenta.nombre}`);
-          } else {
-            setTexto(value);
-          }
-        })
-        .catch(() => setTexto(value));
-    }
-  }, [value]);
+    if (!value || cuentaSeleccionada?.num_Cuenta === value) return;
+
+    let vigente = true;
+    setCuentaSeleccionada(null);
+    setTexto(value);
+    setError('');
+    api.buscar(value)
+      .then(({ data }) => {
+        if (!vigente) return;
+        const cuenta = data.find(c => c.num_Cuenta === value);
+        if (cuenta) {
+          setCuentaSeleccionada(cuenta);
+          setTexto(`${cuenta.num_Cuenta} - ${cuenta.nombre}`);
+        }
+      })
+      .catch(() => {
+        // El código guardado sigue visible aunque no se pueda cargar su nombre.
+      });
+
+    return () => { vigente = false; };
+  }, [value, api, cuentaSeleccionada?.num_Cuenta]);
 
   // ═══════════════════════════════════════════════════════════════
   // 🔍 Búsqueda con debounce (300ms)
   // ═══════════════════════════════════════════════════════════════
   useEffect(() => {
-    if (texto.length < 2) {
-      setResultados([]);
-      setShowDropdown(false);
-      return;
-    }
+    const consulta = texto.trim();
+    setResultados([]);
+    setShowDropdown(false);
+    setError('');
+    setLoading(false);
 
+    // El código guardado y la etiqueta de la cuenta elegida no son búsquedas.
+    if (disabled || value || cuentaSeleccionada || consulta.length < 2) return;
+
+    let vigente = true;
     const timer = setTimeout(async () => {
       setLoading(true);
-      setError('');
       try {
-        const { data } = await cuentaContableApi.buscar(texto);
+        const { data } = await api.buscar(consulta);
+        if (!vigente) return;
         setResultados(data.slice(0, 20));
         setShowDropdown(data.length > 0);
-        
-        if (data.length === 0) {
-          setError('No se encontraron cuentas');
-        }
+        if (!data.length) setError('No se encontraron cuentas');
       } catch (err: any) {
-        console.error('❌ Error buscando cuentas:', err);
-        setError(err.response?.data?.message || 'Error al buscar');
-        setResultados([]);
+        if (vigente) setError(err.response?.data?.message || 'Error al buscar');
       } finally {
-        setLoading(false);
+        if (vigente) setLoading(false);
       }
     }, 300);
 
-    return () => clearTimeout(timer);
-  }, [texto]);
+    return () => {
+      vigente = false;
+      clearTimeout(timer);
+    };
+  }, [texto, api, value, cuentaSeleccionada, disabled]);
 
   // ═══════════════════════════════════════════════════════════════
   // 📥 Cargar todas las cuentas al abrir el modal
@@ -89,7 +100,7 @@ export default function CuentaContableSelector({
   useEffect(() => {
     if (showModal && todasLasCuentas.length === 0) {
       setLoadingModal(true);
-      cuentaContableApi.getAll()
+      api.getAll()
         .then(({ data }) => {
           setTodasLasCuentas(data);
         })
@@ -105,7 +116,7 @@ export default function CuentaContableSelector({
     if (showModal) {
       setTimeout(() => modalInputRef.current?.focus(), 100);
     }
-  }, [showModal]);
+  }, [showModal, api]);
 
   // ═══════════════════════════════════════════════════════════════
   // 🖱️ Cerrar dropdown al hacer clic fuera
@@ -170,12 +181,13 @@ export default function CuentaContableSelector({
               value={texto}
               onChange={(e) => {
                 setTexto(e.target.value);
-                if (cuentaSeleccionada) {
+                setError('');
+                if (cuentaSeleccionada || value) {
                   setCuentaSeleccionada(null);
                   onChange('');
                 }
               }}
-              onFocus={() => texto.length >= 2 && setShowDropdown(true)}
+              onFocus={() => !value && !cuentaSeleccionada && resultados.length > 0 && setShowDropdown(true)}
               placeholder={placeholder}
               disabled={disabled}
               className={`w-full px-2 py-1.5 text-xs border rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none pr-7 ${
@@ -269,7 +281,7 @@ export default function CuentaContableSelector({
         )}
 
         {/* ═══ Mensaje de error ═══ */}
-        {error && texto.length >= 2 && !loading && (
+        {error && !value && !cuentaSeleccionada && !loading && (
           <div className="mt-1 text-[10px] text-red-600">
             ⚠️ {error}
           </div>

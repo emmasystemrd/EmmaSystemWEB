@@ -112,7 +112,8 @@ const NAV_MODULES: NavModule[] = [
       </svg>
     ),
    items: [
-//      { label: 'Registro de Proveedores', path: '/proveedores/registro' },
+      { label: 'Registro de Proveedores', path: '/proveedores' },
+      { label: 'Compras', path: '/compras' },
  //     { label: 'Órdenes de Compra', path: '/proveedores/ordenes-compra' },
  //     { label: 'Facturas de Proveedores', path: '/proveedores/facturas' },
  //     { label: 'Notas de Crédito', path: '/proveedores/notas-credito' },

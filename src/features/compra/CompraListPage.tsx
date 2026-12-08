@@ -1,291 +1,206 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { compraApi, type CompraDto } from '../../api/compra.api';
+import { type FormEvent, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import axios from 'axios';
+import { ChevronLeft, ChevronRight, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { compraApi, type CompraListado, type CompraPagina } from '../../api/compra.api';
 
-const PAGE_SIZES = [10, 25, 50];
+const filtrosIniciales = { campo: 'proveedor', texto: '', desde: '', hasta: '' };
+const campos = [
+  ['proveedor', 'Proveedor'], ['documento', 'RNC o cédula'], ['ncf', 'NCF / e-NCF'],
+  ['factura', 'No. de factura'], ['descripcion', 'Descripción'], ['centro', 'Centro de costos'],
+] as const;
+const importe = new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fecha = new Intl.DateTimeFormat('es-DO', { timeZone: 'UTC' });
+const control = 'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-emerald-500';
+const etiqueta = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide text-gray-700';
+const botonPagina = 'rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium hover:bg-emerald-50 disabled:opacity-50';
+const paginaVacia: CompraPagina = { registros: [], total: 0, pagina: 1 };
+
+function claseEstado(estado: string) {
+  switch (estado.toUpperCase()) {
+    case 'ACEPTADO':
+    case 'ACEPTADO CONDICIONAL': return 'bg-green-100 text-green-800';
+    case 'ENVIANDO':
+    case 'EN PROCESO': return 'bg-blue-100 text-blue-800';
+    case 'RECHAZADO':
+    case 'ERROR': return 'bg-red-100 text-red-800';
+    default: return 'bg-amber-100 text-amber-800';
+  }
+}
 
 export default function CompraListPage() {
-  const navigate = useNavigate();
-
-  const [allCompras, setAllCompras] = useState<CompraDto[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [formulario, setFormulario] = useState(filtrosIniciales);
+  const [filtros, setFiltros] = useState(filtrosIniciales);
+  const [pagina, setPagina] = useState(1);
+  const [porPagina, setPorPagina] = useState(25);
+  const [resultado, setResultado] = useState(paginaVacia);
+  const [revision, setRevision] = useState(0);
+  const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
-
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-
-  useEffect(() => {
-    const loadCompras = async () => {
-      setLoading(true);
-      try {
-        const { data } = await compraApi.getAll();
-        setAllCompras(data);
-      } catch (err: any) {
-        console.error('Error al cargar compras:', err);
-        setError('No se pudieron cargar las compras');
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadCompras();
-  }, []);
-
-  const comprasFiltradas = useMemo(() => {
-    if (!searchTerm.trim()) return allCompras;
-    const term = searchTerm.toLowerCase();
-    return allCompras.filter(c =>
-      c.codigo.toLowerCase().includes(term) ||
-      c.proveedor_razon_social.toLowerCase().includes(term) ||
-      c.tipo_comprobante.toLowerCase().includes(term)
-    );
-  }, [searchTerm, allCompras]);
+  const [errorFechas, setErrorFechas] = useState('');
+  const [errorAnulacion, setErrorAnulacion] = useState('');
+  const [anulando, setAnulando] = useState<number | null>(null);
+  const totalPaginas = Math.max(1, Math.ceil(resultado.total / porPagina));
+  const desdeRegistro = resultado.registros.length ? (resultado.pagina - 1) * porPagina + 1 : 0;
+  const hastaRegistro = desdeRegistro ? desdeRegistro + resultado.registros.length - 1 : 0;
+  const primeraPagina = Math.max(1, Math.min(resultado.pagina - 2, totalPaginas - 4));
+  const paginas = Array.from({ length: Math.min(5, totalPaginas) }, (_, i) => primeraPagina + i);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, pageSize]);
+    const controller = new AbortController();
+    setCargando(true);
+    setError('');
+    compraApi.buscarListado({ ...filtros, pagina, porPagina }, controller.signal)
+      .then(({ data }) => { if (!controller.signal.aborted) setResultado(data); })
+      .catch(() => { if (!controller.signal.aborted) setError('No se pudieron cargar las compras.'); })
+      .finally(() => { if (!controller.signal.aborted) setCargando(false); });
+    return () => controller.abort();
+  }, [filtros, pagina, porPagina, revision]);
 
-  const totalPages = Math.max(1, Math.ceil(comprasFiltradas.length / pageSize));
-  const startIndex = (currentPage - 1) * pageSize;
-  const comprasPagina = comprasFiltradas.slice(startIndex, startIndex + pageSize);
-
-  const getPageNumbers = (): (number | '...')[] => {
-    const pages: (number | '...')[] = [];
-    const maxVisible = 5;
-
-    if (totalPages <= maxVisible + 2) {
-      for (let i = 1; i <= totalPages; i++) pages.push(i);
-    } else {
-      pages.push(1);
-      if (currentPage > 3) pages.push('...');
-
-      const start = Math.max(2, currentPage - 1);
-      const end = Math.min(totalPages - 1, currentPage + 1);
-      for (let i = start; i <= end; i++) pages.push(i);
-
-      if (currentPage < totalPages - 2) pages.push('...');
-      pages.push(totalPages);
+  function buscar(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (formulario.desde && formulario.hasta && formulario.desde > formulario.hasta) {
+      setErrorFechas('La fecha desde debe ser anterior o igual a la fecha hasta.');
+      return;
     }
-    return pages;
-  };
+    setErrorFechas('');
+    setPagina(1);
+    setFiltros({ ...formulario, texto: formulario.texto.trim() });
+  }
 
-  const handleDelete = async (id: number, codigo: string) => {
-    if (!confirm(`¿Eliminar la compra "${codigo}"?`)) return;
+  function limpiar() {
+    setErrorFechas('');
+    setPagina(1);
+    setFormulario(filtrosIniciales);
+    setFiltros(filtrosIniciales);
+  }
+
+  async function anular(compra: CompraListado) {
+    if (anulando !== null || !window.confirm('¿Anular la compra ' + compra.ncf + '?')) return;
+    setAnulando(compra.idcompra);
+    setErrorAnulacion('');
     try {
-      await compraApi.delete(id);
-      setAllCompras(prev => prev.filter(c => c.idcompra !== id));
-    } catch (err: any) {
-      alert(`Error al eliminar: ${err.message || 'Intente nuevamente'}`);
+      await compraApi.anular(compra.idcompra);
+      setRevision(actual => actual + 1);
+    } catch (err) {
+      const mensaje = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
+      setErrorAnulacion(mensaje || 'No se pudo anular la compra.');
+    } finally {
+      setAnulando(null);
     }
-  };
-
-  const formatMoney = (value: number | null | undefined): string => {
-    if (value == null || isNaN(value)) return '0.00';
-    return new Intl.NumberFormat('es-DO', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
-  };
+  }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 py-4 px-4">
-      <div className="max-w-7xl mx-auto space-y-4">
+    <main className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 px-3 py-2">
+      <div className="mx-auto max-w-7xl space-y-3">
+        <header className="flex items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-emerald-800 to-emerald-700 px-5 py-3 text-white shadow-lg">
+          <h1 className="text-lg font-bold">Compras</h1>
+          <Link to="/compras/nueva" className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold hover:bg-orange-600">
+            <Plus size={16} aria-hidden="true" /> Nueva compra
+          </Link>
+        </header>
 
-        <div className="bg-gradient-to-r from-emerald-800 to-emerald-700 rounded-xl shadow-md overflow-hidden">
-          <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-bold text-white flex items-center gap-2">💰 Compras</h1>
-              <p className="text-emerald-100 text-xs">Gestión de registros de compras</p>
-            </div>
-            <button
-              onClick={() => navigate('/compra/nuevo')}
-              className="px-4 py-2 text-sm font-semibold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition shadow-md flex items-center gap-1.5"
-            >
-              ➕ Nueva Compra
-            </button>
-          </div>
-        </div>
-
-        {error && (
-          <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-3 text-sm text-red-700 shadow-sm flex items-center justify-between">
-            <span>⚠️ {error}</span>
-            <button onClick={() => setError('')} className="text-red-400 hover:text-red-600">✕</button>
-          </div>
-        )}
-
-        <div className="bg-white rounded-xl shadow-md border border-emerald-100 p-4">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-            <div className="relative flex-1 w-full">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Buscar por código o proveedor..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-              />
-              {searchTerm && (
-                <button onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs text-gray-500 whitespace-nowrap">Mostrar</span>
-              <select
-                value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
-                className="px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white focus:ring-1 focus:ring-emerald-500 outline-none"
-              >
-                {PAGE_SIZES.map(size => (
-                  <option key={size} value={size}>{size}</option>
-                ))}
+        <form onSubmit={buscar} className="rounded-xl border border-emerald-100 bg-gradient-to-r from-emerald-50 to-yellow-50 p-4 shadow-sm">
+          <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <label><span className={etiqueta}>Buscar por</span>
+              <select className={control} value={formulario.campo} onChange={e => setFormulario({ ...formulario, campo: e.target.value })}>
+                {campos.map(([valor, nombre]) => <option key={valor} value={valor}>{nombre}</option>)}
               </select>
-              <span className="text-xs text-gray-500 whitespace-nowrap">
-                de {comprasFiltradas.length}
-              </span>
+            </label>
+            <label><span className={etiqueta}>Texto</span>
+              <input className={control} maxLength={120} placeholder="Buscar…" value={formulario.texto} onChange={e => setFormulario({ ...formulario, texto: e.target.value })} />
+            </label>
+            <label><span className={etiqueta}>Fecha desde</span>
+              <input className={control} type="date" value={formulario.desde} onChange={e => setFormulario({ ...formulario, desde: e.target.value })} />
+            </label>
+            <label><span className={etiqueta}>Fecha hasta</span>
+              <input className={control} type="date" value={formulario.hasta} onChange={e => setFormulario({ ...formulario, hasta: e.target.value })} />
+            </label>
+            <div className="flex gap-2 xl:justify-end">
+              <button type="button" onClick={limpiar} className={botonPagina}>Limpiar</button>
+              <button className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800">
+                <Search size={14} aria-hidden="true" /> Buscar
+              </button>
             </div>
           </div>
-        </div>
+          {errorFechas && <p role="alert" className="mt-2 text-xs text-red-700">{errorFechas}</p>}
+        </form>
 
-        <div className="bg-white rounded-xl shadow-md border border-emerald-100 overflow-hidden">
-          {loading ? (
-            <div className="p-12 text-center">
-              <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-emerald-200 border-t-emerald-600 mb-3" />
-              <p className="text-sm text-gray-500">Cargando compras...</p>
-            </div>
-          ) : comprasFiltradas.length === 0 ? (
-            <div className="p-12 text-center">
-              <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                <svg className="w-8 h-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-                </svg>
-              </div>
-              <p className="text-sm text-gray-500 font-medium">
-                {searchTerm ? `No se encontró "${searchTerm}"` : 'No hay compras registradas'}
-              </p>
-              {!searchTerm && (
-                <button
-                  onClick={() => navigate('/compra/nuevo')}
-                  className="mt-3 text-xs font-semibold text-emerald-600 hover:text-emerald-700"
-                >
-                  Crear primera compra →
-                </button>
-              )}
-            </div>
-          ) : (
+        {errorAnulacion && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorAnulacion}</p>}
+        <section className="overflow-hidden rounded-xl border border-emerald-100 bg-white shadow-sm" aria-busy={cargando}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-4 py-2 text-xs text-gray-600">
+            <div aria-live="polite">{cargando ? 'Cargando compras…' : error ? 'Listado no disponible' : <>
+              Mostrando <strong className="text-emerald-700">{desdeRegistro} - {hastaRegistro}</strong> de <strong className="text-emerald-700">{resultado.total}</strong> registros
+            </>}</div>
+            <label className="flex items-center gap-2">Mostrar:
+              <select className="rounded-lg border border-gray-200 bg-white px-2 py-1" value={porPagina} onChange={e => {
+                setPagina(1);
+                setPorPagina(Number(e.target.value));
+              }}>
+                {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+              </select> por página
+            </label>
+          </div>
+          {error && !cargando && <p role="alert" className="p-4 text-sm text-red-700">{error}</p>}
+          {!error && !cargando && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gradient-to-r from-emerald-50 to-yellow-50 border-b border-emerald-100">
+              <table className="w-full whitespace-nowrap text-left text-xs">
+                <thead className="bg-gradient-to-r from-emerald-700 to-emerald-600 text-white">
                   <tr>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-emerald-800 uppercase tracking-wider">Código</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-emerald-800 uppercase tracking-wider hidden md:table-cell">Proveedor</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-emerald-800 uppercase tracking-wider">Tipo</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-emerald-800 uppercase tracking-wider">Comprobante</th>
-                    <th className="px-4 py-3 text-right text-xs font-semibold text-emerald-800 uppercase tracking-wider">Total</th>
-                    <th className="px-4 py-3 text-center text-xs font-semibold text-emerald-800 uppercase tracking-wider">Estado</th>
-                    <th className="px-4 py-3 text-right text-xs font-semibold text-emerald-800 uppercase tracking-wider">Acciones</th>
+                    <th scope="col" className="px-3 py-2.5">Fecha</th><th scope="col" className="px-3 py-2.5">Proveedor</th>
+                    <th scope="col" className="px-3 py-2.5">NCF / e-NCF</th><th scope="col" className="px-3 py-2.5">Moneda</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">ITBIS</th><th scope="col" className="px-3 py-2.5 text-right">Total</th>
+                    <th scope="col" className="px-3 py-2.5">Estado DGII</th><th scope="col" className="px-3 py-2.5">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {comprasPagina.map((c) => (
-                    <tr key={c.idcompra} className="hover:bg-orange-50/60 transition-colors group">
-                      <td className="px-4 py-3 font-mono text-xs text-gray-900">{c.codigo}</td>
-                      <td className="px-4 py-3 text-xs text-gray-600 hidden md:table-cell">
-                        <div className="font-medium text-gray-800">{c.proveedor_razon_social}</div>
-                        <div className="text-[10px] text-gray-400">{c.proveedor_num_documento}</div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-gray-600">{c.tipo_comprobante}</td>
-                      <td className="px-4 py-3 text-left text-xs text-gray-600">{c.num_comprobante}</td>
-                      <td className="px-4 py-3 text-right text-xs font-medium text-emerald-700 text-right">
-                        {formatMoney(c.total)}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                          c.estado === 'A' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                        }`}>
-                          {c.estado === 'A' ? 'Confirmada' : 'Cancelada'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
-                            onClick={() => navigate(`/compra/editar/${c.idcompra}`)}
-                            className="p-1.5 rounded-md bg-blue-50 hover:bg-blue-100 transition-colors"
-                            title="Modificar compra"
-                          >
-                            <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                            </svg>
-                          </button>
-                          <button
-                            onClick={() => handleDelete(c.idcompra, c.codigo)}
-                            className="p-1.5 rounded-md bg-red-50 hover:bg-red-100 transition-colors"
-                            title="Eliminar compra"
-                          >
-                            <svg className="w-3.5 h-3.5 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                            </svg>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {resultado.registros.map(compra => {
+                    const ruta = '/compras/' + compra.idcompra;
+                    const puedeEditar = compra.tipo === '01' || compra.tipo === '14';
+                    return (
+                      <tr key={compra.idcompra} className="even:bg-slate-50/70 hover:bg-emerald-50">
+                        <td className="px-3 py-2">{fecha.format(new Date(compra.fecha.slice(0, 10) + 'T00:00:00Z'))}</td>
+                        <td className="px-3 py-2"><span className="font-semibold text-gray-800">{compra.razon_Social}</span><div className="text-gray-500">{compra.num_Documento}</div></td>
+                        <td className="px-3 py-2"><Link className="font-mono font-medium text-emerald-800 hover:underline" to={ruta}>{compra.ncf}</Link></td>
+                        <td className="px-3 py-2">{compra.abreviatura}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{importe.format(compra.itbis)}</td>
+                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{importe.format(compra.total)}</td>
+                        <td className="px-3 py-2">{compra.estadoEcf ? <span className={'rounded-full px-2 py-1 font-medium ' + claseEstado(compra.estadoEcf)}>{compra.estadoEcf}</span> : '—'}</td>
+                        <td className="px-3 py-2">
+                          <div className="flex gap-1.5">
+                            {puedeEditar && <Link to={ruta + '/editar'} title="Modificar" aria-label={'Modificar ' + compra.ncf}
+                              className="rounded bg-blue-50 p-1.5 text-blue-700 hover:bg-blue-100"><Pencil size={14} aria-hidden="true" /></Link>}
+                            <Link to={ruta + '/imprimir'} title="Imprimir" aria-label={'Imprimir ' + compra.ncf}
+                              className="rounded bg-purple-50 p-1.5 text-purple-700 hover:bg-purple-100"><Printer size={14} aria-hidden="true" /></Link>
+                            <button type="button" title="Anular" aria-label={'Anular ' + compra.ncf} disabled={anulando !== null}
+                              className="rounded bg-red-50 p-1.5 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              onClick={() => void anular(compra)}><Trash2 size={14} aria-hidden="true" /></button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {resultado.registros.length === 0 && <tr><td colSpan={8} className="p-5 text-center text-gray-600">No se encontraron compras.</td></tr>}
                 </tbody>
               </table>
             </div>
           )}
-
-          {!loading && comprasFiltradas.length > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-xl shadow-sm border border-emerald-100 px-4 py-3">
-              <p className="text-xs text-gray-500">
-                Mostrando <span className="font-semibold text-gray-700">{startIndex + 1}</span>–<span className="font-semibold text-gray-700">{Math.min(startIndex + pageSize, comprasFiltradas.length)}</span> de <span className="font-semibold text-gray-700">{comprasFiltradas.length}</span> compras
-              </p>
-
-              <nav className="flex items-center gap-1">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-30 disabled:hover:bg-transparent transition"
-                >
-                  ← Anterior
-                </button>
-
-                {getPageNumbers().map((page, idx) =>
-                  page === '...' ? (
-                    <span key={`ellipsis-${idx}`} className="px-2 py-1.5 text-xs text-gray-400">…</span>
-                  ) : (
-                    <button
-                      key={page}
-                      onClick={() => setCurrentPage(page as number)}
-                      className={`min-w-[32px] h-8 rounded-lg text-xs font-semibold transition ${
-                        currentPage === page
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'text-gray-600 hover:bg-emerald-50 hover:text-emerald-700'
-                      }`}
-                    >
-                      {page}
-                    </button>
-                  )
-                )}
-
-                <button
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-30 disabled:hover:bg-transparent transition"
-                >
-                  Siguiente →
-                </button>
-              </nav>
-            </div>
+          {!error && !cargando && totalPaginas > 1 && (
+            <nav aria-label="Paginación de compras" className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-4 py-3">
+              <span className="text-xs text-gray-600">Página {resultado.pagina} de {totalPaginas}</span>
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" className={botonPagina + ' inline-flex items-center'} disabled={resultado.pagina === 1}
+                  onClick={() => setPagina(resultado.pagina - 1)}><ChevronLeft size={14} aria-hidden="true" /> Anterior</button>
+                {paginas.map(n => <button type="button" key={n} className={n === resultado.pagina
+                  ? 'rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white' : botonPagina}
+                  aria-current={n === resultado.pagina ? 'page' : undefined} onClick={() => setPagina(n)}>{n}</button>)}
+                <button type="button" className={botonPagina + ' inline-flex items-center'} disabled={resultado.pagina === totalPaginas}
+                  onClick={() => setPagina(resultado.pagina + 1)}>Siguiente <ChevronRight size={14} aria-hidden="true" /></button>
+              </div>
+            </nav>
           )}
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

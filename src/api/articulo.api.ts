@@ -105,6 +105,9 @@ export const articuloApi = {
   search: (texto: string) =>
     apiClient.get<ArticuloDto[]>(`/articulo/buscar?texto=${encodeURIComponent(texto)}`),
 
+  searchProducts: (texto: string, columna: string) =>
+    apiClient.get<ArticuloDto[]>('/articulo/buscar/productos', { params: { texto, columna } }),
+
   searchForSales: (texto: string) =>
     apiClient.get<ArticuloVentaDto[]>(
       `/articulo/buscar/venta?texto=${encodeURIComponent(texto)}`

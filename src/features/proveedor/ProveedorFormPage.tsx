@@ -1,399 +1,276 @@
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { proveedorApi, type ProveedorSaveDto } from '../../api/proveedor.api';
-import { useAuthStore } from '../../store/authStore';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import CuentaContableSelector from '../../components/CuentaContableSelector';
+import { cuentasProveedorApi, mensajeProveedor, proveedorApi } from '../../api/proveedor.api';
+import type { CatalogosProveedor, OpcionProveedor, ProveedorSaveDto } from '../../api/proveedor.api';
+import { comprobantesFijos, tipos606, tiposProveedor } from './ProveedorBusqueda';
+
+const inicial: ProveedorSaveDto = {
+  razon_Social: '', nombre_Comercial: '', tipo: 0, tipo_Id: 0, num_Documento: '',
+  direccion: '', telefono: '', telefono2: '', email: '', tipo_BS: 0,
+  actividad_Comercial: '', comprobante: '99', prefijo: 0, retencion_ITBIS: 0,
+  retencion_ISR: 0, bienes: true, gravado: true, relacionada: false, limite: 0,
+  balance: 0, iddepartamento: 0, idtermino: 0, forma_Pago: 0, num_Cuenta: '',
+  cuenta_CxP: '', cuenta_Prima: '', idmoneda: 1, tasa: 1, fecha1: '',
+};
+const numeradas = (nombres: string[], inicio = 1) =>
+  nombres.map((nombre, i) => ({ id: String(i + inicio), nombre }));
+const estilo = 'w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-normal normal-case outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-gray-100';
+const labelStyle = 'block text-[11px] font-semibold uppercase tracking-wide text-gray-700';
+const pestanas = ['Datos generales', 'Impuestos y condiciones', 'Contabilidad y balance'];
+
+function Cuenta({ titulo, valor, cambiar }: { titulo: string; valor: string; cambiar: (v: string) => void }) {
+  return <div>
+    <p className={labelStyle}>{titulo}</p>
+    <CuentaContableSelector value={valor} onChange={cambiar} api={cuentasProveedorApi}
+      placeholder={'Buscar ' + titulo.toLowerCase()} />
+  </div>;
+}
 
 export default function ProveedorFormPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuthStore();
-
-  const idEmpresa = user?.idempresa ?? 1;
-  const esEdicion = !!id;
-
-  const toPercentage = (value: number | null | undefined): number => {
-    if (value == null) return 0;
-    return Math.round(value * 100);
-  };
-
-  const toDecimal = (percent: number): number => {
-    return parseFloat((percent / 100).toFixed(4));
-  };
-
-  const [form, setForm] = useState<ProveedorSaveDto>({
-    codigo: '',
-    razon_Social: '',
-    nombre_Comercial: '',
-    tipo: 1,
-    tipo_Id: 1,
-    num_Documento: '',
-    fecha_Nacimiento: new Date().toISOString().split('T')[0],
-    direccion: '',
-    telefono: '',
-    email: '',
-    tipo_B_S: 1,
-    retencion_ITBIS: 18,
-    retencion_ISR: 10,
-    limite: 0,
-    balance: 0,
-    fecha1: new Date().toISOString().split('T')[0],
-    num_Cuenta: '',
-    plazo: 30,
-    descuento: 0,
-    forma_Pago: 1,
-    comentario: '',
-    idprovincia: 1,
-    idmunicipio: 1,
-    idsector: 1,
-    ruta: '',
-  });
-
-  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState(inicial);
+  const [cat, setCat] = useState<CatalogosProveedor | null>(null);
+  const [editable, setEditable] = useState(true);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [pestana, setPestana] = useState(0);
+  const [consulta, setConsulta] = useState({ clave: '', mensaje: '', bloqueado: false });
+  const consultaActiva = useRef<AbortController | null>(null);
+  const documento = (form.num_Documento ?? '').replace(/-/g, '').trim();
+  const claveConsulta = [form.tipo, form.tipo_Id, documento].join(':');
+  const estadoConsulta = consulta.clave === claveConsulta ? consulta : null;
+  const [consultando, setConsultando] = useState(false);
+  const [guardando, setGuardando] = useState(false);
 
-  const isInitializedRef = useRef(false);
+  useEffect(() => () => consultaActiva.current?.abort(), [claveConsulta]);
 
   useEffect(() => {
-    if (!isInitializedRef.current) {
-      if (esEdicion && id) {
-        loadProveedor(parseInt(id));
+    const controller = new AbortController();
+    async function cargar() {
+      try {
+        const [{ data }, ficha] = await Promise.all([
+          proveedorApi.catalogos(controller.signal),
+          id ? proveedorApi.getById(Number(id), controller.signal) : null,
+        ]);
+        if (controller.signal.aborted) return;
+        const valores = ficha?.data;
+        setEditable(valores?.editable ?? true);
+        setForm(valores ? { ...valores, fecha1: valores.fecha1?.slice(0, 10) ?? '' } : {
+          ...inicial, fecha1: data.fechaInicial.slice(0, 10), cuenta_CxP: data.cuentaCxp ?? '',
+          iddepartamento: Number(data.departamentos[0]?.id ?? 0),
+          idtermino: Number(data.terminos[0]?.id ?? 0),
+        });
+        setCat(data);
+      } catch (e) {
+        if (!controller.signal.aborted) setError(mensajeProveedor(e));
       }
-      isInitializedRef.current = true;
     }
-  }, [id, esEdicion]);
+    void cargar();
+    return () => controller.abort();
+  }, [id]);
 
-  const loadProveedor = async (idProveedor: number) => {
-    setLoading(true);
-    try {
-      const { data } = await proveedorApi.getById(idProveedor);
-      setForm({
-        codigo: data.codigo || '',
-        razon_Social: data.razon_Social || '',
-        nombre_Comercial: data.nombre_Comercial || '',
-        tipo: data.tipo ?? 1,
-        tipo_Id: data.tipo_Id ?? 1,
-        num_Documento: data.num_Documento || '',
-        fecha_Nacimiento: data.fecha_Nacimiento || new Date().toISOString().split('T')[0],
-        direccion: data.direccion || '',
-        telefono: data.telefono || '',
-        email: data.email || '',
-        tipo_B_S: data.tipo_B_S ?? 1,
-        retencion_ITBIS: data.retencion_ITBIS ?? 18,
-        retencion_ISR: data.retencion_ISR ?? 10,
-        limite: data.limite ?? 0,
-        balance: data.balance ?? 0,
-        fecha1: data.fecha1 || new Date().toISOString().split('T')[0],
-        num_Cuenta: data.num_Cuenta || '',
-        plazo: data.plazo ?? 30,
-        descuento: data.descuento ?? 0,
-        forma_Pago: data.forma_Pago ?? 1,
-        comentario: data.comentario || '',
-        idprovincia: data.idprovincia ?? 1,
-        idmunicipio: data.idmunicipio ?? 1,
-        idsector: data.idsector ?? 1,
-        ruta: data.ruta || '',
-      });
-    } catch (err: any) {
-      console.error('Error al cargar proveedor:', err);
-      setError('No se pudieron cargar los datos del proveedor');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const cambio = <K extends keyof ProveedorSaveDto>(campo: K, valor: ProveedorSaveDto[K]) =>
+    setForm(actual => ({ ...actual, [campo]: valor }));
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  async function guardar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setLoading(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      if (esEdicion && id) {
-        await proveedorApi.update(parseInt(id), form);
-      } else {
-        await proveedorApi.create(form);
-      }
-
-      setSuccess(esEdicion ? '✅ Proveedor actualizado correctamente' : '✅ Proveedor guardado correctamente');
-      setTimeout(() => navigate('/proveedores'), 1500);
-    } catch (err: any) {
-      console.error('Error al guardar:', err);
-      const serverMsg = err.response?.data?.message || err.response?.data?.title;
-      setError(serverMsg || err.message || 'Error al guardar el proveedor');
-    } finally {
-      setLoading(false);
+    const invalido = Array.from(e.currentTarget.elements).find(
+      (campo): campo is HTMLInputElement | HTMLSelectElement =>
+        (campo instanceof HTMLInputElement || campo instanceof HTMLSelectElement) && !campo.validity.valid);
+    if (invalido) {
+      setPestana(Number(invalido.closest('fieldset')?.dataset.pestana ?? 0));
+      requestAnimationFrame(() => invalido.reportValidity());
+      return;
     }
-  };
-
-  if (loading && esEdicion) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-emerald-50 via-white to-amber-50">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-4 border-emerald-200 border-t-emerald-600 mx-auto mb-3" />
-          <p className="text-sm text-gray-500">Cargando proveedor...</p>
-        </div>
-      </div>
-    );
+    if (estadoConsulta?.bloqueado) {
+      setPestana(0);
+      setError(estadoConsulta.mensaje);
+      return;
+    }
+    setGuardando(true);
+    setError('');
+    try {
+      const datos = { ...form, num_Documento: form.tipo_Id === 1 || form.tipo_Id === 2
+        ? documento : form.num_Documento, fecha1: form.fecha1 || null };
+      if (id) await proveedorApi.update(Number(id), datos);
+      else await proveedorApi.create(datos);
+      navigate('/proveedores');
+    } catch (e) {
+      setError(mensajeProveedor(e));
+    } finally {
+      setGuardando(false);
+    }
   }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 py-4 px-4">
-      <div className="max-w-7xl mx-auto space-y-4">
+  async function consultarDocumento(automatico = false) {
+    if (consultando || !documento || automatico && estadoConsulta) return;
+    const longitud = form.tipo_Id === 1 ? 9 : form.tipo_Id === 2 ? 11 : 0;
+    if (!longitud || form.tipo === 0) return;
+    const registrar = (mensaje: string, bloqueado = false) =>
+      setConsulta({ clave: claveConsulta, mensaje, bloqueado });
+    if (!/^\d+$/.test(documento) || documento.length !== longitud) {
+      if (!automatico) registrar('El documento debe contener ' + longitud + ' dígitos.');
+      return;
+    }
+    const practica = /^(\d)\1+$/.test(documento);
+    if (practica && !window.confirm('El documento tiene todos sus dígitos iguales. ¿Consultar como documento de práctica?')) {
+      registrar('Consulta de práctica omitida.');
+      return;
+    }
 
-        {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-800 to-emerald-700 rounded-xl shadow-md overflow-hidden">
-          <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-bold text-white flex items-center gap-2">
-                {esEdicion ? '✏️ Editar Proveedor' : '👤 Nuevo Proveedor'}
-              </h1>
-              <p className="text-emerald-100 text-xs">Complete la información del proveedor</p>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => navigate('/proveedores')}
-                className="px-4 py-2 text-xs font-semibold text-emerald-700 bg-white rounded-lg hover:bg-gray-50 transition shadow">
-                ← Cancelar
-              </button>
-              <button form="proveedor-form" type="submit" disabled={loading}
-                className="px-4 py-2 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition shadow disabled:opacity-50 flex items-center gap-1.5">
-                {loading ? (
-                  <>
-                    <div className="animate-spin h-3 w-3 border-2 border-white border-t-transparent rounded-full" />
-                    Guardando...
-                  </>
-                ) : '💾 Guardar'}
-              </button>
-            </div>
-          </div>
+    consultaActiva.current?.abort();
+    const controller = new AbortController();
+    consultaActiva.current = controller;
+    setConsultando(true);
+    try {
+      const { data } = await proveedorApi.documento(
+        documento, form.tipo, form.tipo_Id, practica, controller.signal);
+      if (controller.signal.aborted) return;
+      const estado = data.estado ? ' · ' + data.estado : '';
+      if (data.resultado === 'bloqueado') {
+        registrar('La DGII marcó este contribuyente como ' + data.estado + '.', true);
+        return;
+      }
+      if (data.resultado === 'estadoEspecial' &&
+          !window.confirm('La DGII reporta el estado ' + (data.estado || 'sin especificar') + '. ¿Desea continuar?')) {
+        registrar('Consulta pendiente de confirmación. Vuelve a consultar para continuar.', true);
+        return;
+      }
+      if (data.resultado === 'noEncontrado' || data.resultado === 'noVerificable') {
+        const continuar = window.confirm('No fue posible verificar el documento. ¿Desea completar el registro manualmente?');
+        registrar(continuar ? 'Registro manual autorizado.' : 'La verificación del documento está pendiente.', !continuar);
+        return;
+      }
+      registrar(data.origen + estado + (practica ? ' · Documento de práctica' : ''));
+      if (!practica) {
+        setForm(f => ({ ...f,
+          razon_Social: data.nombre?.toUpperCase().slice(0, 100) || f.razon_Social,
+          nombre_Comercial: (data.nombreComercial || data.nombre)?.toUpperCase().slice(0, 100) || f.nombre_Comercial,
+          actividad_Comercial: data.actividadEconomica?.toUpperCase().slice(0, 100) || f.actividad_Comercial,
+        }));
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) registrar(mensajeProveedor(e));
+    } finally {
+      if (consultaActiva.current === controller) setConsultando(false);
+    }
+  }
+
+  const texto = (campo: keyof ProveedorSaveDto, etiqueta: string, max: number, requerido = false, tipo = 'text') =>
+    <label className={labelStyle}>{etiqueta}<input className={estilo} type={tipo} maxLength={max} required={requerido}
+      value={String(form[campo] ?? '')} onChange={e => cambio(campo, e.target.value)} /></label>;
+
+  const lista = (campo: keyof ProveedorSaveDto, etiqueta: string, opciones: OpcionProveedor[],
+    cambioEspecial?: (valor: string) => void) =>
+    <label className={labelStyle}>{etiqueta}
+      <select className={estilo} value={String(form[campo] ?? '')}
+        onChange={e => cambioEspecial ? cambioEspecial(e.target.value) :
+          cambio(campo, campo === 'comprobante' ? e.target.value : Number(e.target.value))}>
+        {!opciones.some(o => o.id === String(form[campo])) &&
+          <option value={String(form[campo] ?? '')}>{form[campo] || 'Seleccione'}</option>}
+        {opciones.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+      </select>
+    </label>;
+
+  const numero = (campo: 'limite' | 'balance' | 'tasa', etiqueta: string, bloqueado = false) =>
+    <label className={labelStyle}>{etiqueta}<input className={estilo} type="number" step={campo === 'tasa' ? '0.00000001' : '0.01'}
+      disabled={bloqueado} value={form[campo] ?? ''}
+      onChange={e => cambio(campo, e.target.value === '' && campo === 'tasa' ? null : Number(e.target.value))} /></label>;
+
+  if (!cat) return <main className="p-4"><Link to="/proveedores">Volver</Link>
+    <p role={error ? 'alert' : 'status'}>{error || 'Cargando ficha…'}</p></main>;
+
+  const comprobantes = [...comprobantesFijos, ...cat.comprobantes.filter(
+    opcion => !comprobantesFijos.some(fija => fija.id === opcion.id))];
+  const sinRetencion = { id: '0', nombre: 'Ninguna' };
+
+  return <main className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 px-3 py-2">
+    <div className="mx-auto max-w-6xl space-y-2">
+      <header className="rounded-xl bg-gradient-to-r from-emerald-800 to-emerald-700 px-4 py-2 shadow-md">
+        <h1 className="text-lg font-bold text-white">{id ? 'Editar proveedor' : 'Nuevo proveedor'}</h1>
+      </header>
+      <div className="rounded-xl border border-emerald-100 bg-white shadow-md">
+        <nav className="flex gap-4 overflow-x-auto border-b border-gray-100 px-3" aria-label="Secciones de proveedor">
+          {pestanas.map((nombre, i) => <button key={nombre} type="button"
+            aria-current={i === pestana ? 'step' : undefined} onClick={() => setPestana(i)}
+            className={'whitespace-nowrap border-b-2 px-1 py-2 text-xs font-medium ' +
+              (i === pestana ? 'border-emerald-600 text-emerald-800' : 'border-transparent text-gray-500')}>
+            {nombre}
+          </button>)}
+        </nav>
+        <form className="space-y-3 p-3" onSubmit={guardar} noValidate>
+          <fieldset data-pestana="0" className={pestana === 0 ? 'grid gap-2 md:grid-cols-2 lg:grid-cols-3' : 'hidden'} disabled={guardando}>
+        {lista('tipo', 'Tipo de contribuyente', numeradas(tiposProveedor), valor => {
+          const tipo = Number(valor);
+          setForm(f => ({ ...f, tipo, tipo_Id: tipo === 1 ? 1 : tipo === 4 ? 5 : 2 }));
+        })}
+        {lista('tipo_Id', 'Tipo de documento', numeradas(['RNC', 'Cédula', 'Pasaporte', 'ID tributaria', 'Otro']))}
+        <div>
+          <label className={labelStyle}>Documento
+            <input className={estilo} value={form.num_Documento ?? ''} required
+              maxLength={form.tipo_Id === 1 || form.tipo_Id === 2 ? 13 : 11}
+              onChange={e => cambio('num_Documento', form.tipo_Id === 1 || form.tipo_Id === 2
+                ? e.target.value.replace(/[^0-9]/g, '').slice(0, form.tipo_Id === 1 ? 9 : 11)
+                : e.target.value)}
+              onBlur={e => {
+                if (e.relatedTarget?.id !== 'consultar-documento-proveedor') void consultarDocumento(true);
+              }} />
+          </label>
+          {(form.tipo_Id === 1 || form.tipo_Id === 2) && <button type="button" id="consultar-documento-proveedor"
+            className="mt-1 rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800"
+            disabled={consultando} onClick={() => void consultarDocumento()}>
+            {consultando ? 'Consultando…' : 'Consultar DGII'}
+          </button>}
+          {estadoConsulta && <p role="status" className={estadoConsulta.bloqueado ? 'text-xs text-red-700' : 'text-xs text-emerald-800'}>{estadoConsulta.mensaje}</p>}
         </div>
-
-        {/* Mensajes */}
-        {error && (
-          <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-3 text-sm text-red-700 shadow-sm flex items-center justify-between">
-            <span>⚠️ {error}</span>
-            <button onClick={() => setError('')} className="text-red-400 hover:text-red-600">✕</button>
-          </div>
-        )}
-        {success && (
-          <div className="bg-emerald-50 border-l-4 border-emerald-500 rounded-lg p-3 text-sm text-emerald-700 shadow-sm">
-            {success}
-          </div>
-        )}
-
-        <form id="proveedor-form" onSubmit={handleSubmit} className="space-y-4">
-
-          {/* Información General */}
-          <div className="bg-white rounded-xl shadow-md border border-emerald-100 overflow-hidden">
-            <div className="bg-gradient-to-r from-emerald-50 to-yellow-50 px-4 py-2.5 border-b border-emerald-100">
-              <h3 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
-                <span className="w-1.5 h-5 bg-orange-500 rounded-full"></span>
-                📋 Información General
-              </h3>
-            </div>
-            <div className="p-4 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Código *</label>
-                  <input type="text" required value={form.codigo}
-                    onChange={(e) => setForm({ ...form, codigo: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="Auto" />
-                  <p className="text-[10px] text-gray-400 mt-0.5">Auto-generado</p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Razón Social *</label>
-                  <input type="text" required value={form.razon_Social}
-                    onChange={(e) => setForm({ ...form, razon_Social: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="Ej: Distribuidora del Norte SRL" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Nombre Comercial *</label>
-                  <input type="text" required value={form.nombre_Comercial}
-                    onChange={(e) => setForm({ ...form, nombre_Comercial: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="Ej: Distribuidora del Norte" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Tipo *</label>
-                  <select required value={form.tipo}
-                    onChange={(e) => setForm({ ...form, tipo: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                    <option value={1}>Nacional</option>
-                    <option value={2}>Extranjero</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Tipo ID *</label>
-                  <select required value={form.tipo_Id}
-                    onChange={(e) => setForm({ ...form, tipo_Id: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                    <option value={1}>Cedula</option>
-                    <option value={2}>RNC</option>
-                    <option value={3}>Pasaporte</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Doc. Número *</label>
-                  <input type="text" required value={form.num_Documento}
-                    onChange={(e) => setForm({ ...form, num_Documento: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="000-0000-000" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Fecha Nacimiento</label>
-                  <input type="date" value={form.fecha_Nacimiento}
-                    onChange={(e) => setForm({ ...form, fecha_Nacimiento: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">ITBIS Retención %</label>
-                  <input type="number" min="0" max="100" value={form.retencion_ITBIS}
-                    onChange={(e) => setForm({ ...form, retencion_ITBIS: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">ISR Retención %</label>
-                  <input type="number" min="0" max="100" value={form.retencion_ISR}
-                    onChange={(e) => setForm({ ...form, retencion_ISR: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Limite Crédito</label>
-                  <input type="number" step="0.01" value={form.limite}
-                    onChange={(e) => setForm({ ...form, limite: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Dias Plazo Pago</label>
-                  <input type="number" value={form.plazo}
-                    onChange={(e) => setForm({ ...form, plazo: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Descuento %</label>
-                  <input type="number" step="0.01" value={form.descuento}
-                    onChange={(e) => setForm({ ...form, descuento: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Forma Pago</label>
-                  <select value={form.forma_Pago}
-                    onChange={(e) => setForm({ ...form, forma_Pago: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                    <option value={1">Contado</option>
-                    <option value={2">Credito 30 dias</option>
-                    <option value={3">Credito 60 dias</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Direccion *</label>
-                <textarea required value={form.direccion}
-                  onChange={(e) => setForm({ ...form, direccion: e.target.value })}
-                  rows={3}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition resize-none"
-                  placeholder="Direccion completa del proveedor" />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Telefono *</label>
-                  <input type="tel" required value={form.telefono}
-                    onChange={(e) => setForm({ ...form, telefono: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="+1 809-555-0000" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Email *</label>
-                  <input type="email" required value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                    placeholder="contacto@proveedor.com" />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Comentario</label>
-                <textarea value={form.comentario}
-                  onChange={(e) => setForm({ ...form, comentario: e.target.value })}
-                  rows={3}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition resize-none"
-                  placeholder="Comentarios adicionales..." />
-              </div>
-            </div>
-          </div>
-
-          {/* Cuentas y Rutas */}
-          <div className="bg-white rounded-xl shadow-md border border-emerald-100 overflow-hidden">
-            <div className="bg-gradient-to-r from-emerald-50 to-yellow-50 px-4 py-2.5 border-b border-emerald-100">
-              <h3 className="text-sm font-bold text-emerald-800 flex items-center gap-2">
-                <span className="w-1.5 h-5 bg-orange-500 rounded-full"></span>
-                📍 Datos Adicionales
-              </h3>
-            </div>
-            <div className="p-4 grid grid-cols-1 md:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Provincia</label>
-                <select value={form.idprovincia}
-                  onChange={(e) => setForm({ ...form, idprovincia: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                  <option value={1">Santo Domingo</option>
-                  <option value={2">Santiago</option>
-                  <option value={3">La Vega</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Municipio</label>
-                <select value={form.idmunicipio}
-                  onChange={(e) => setForm({ ...form, idmunicipio: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                  <option value={1">Santo Domingo Oeste</option>
-                  <option value={2">Santo Domingo Este</option>
-                  <option value={3">Santo Domingo Norte</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Sector</label>
-                <select value={form.idsector}
-                  onChange={(e) => setForm({ ...form, idsector: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                  <option value={1">General</option>
-                  <option value={2">Primario</option>
-                  <option value={3">Secundario</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Ruta/Archivo</label>
-                <input type="text" value={form.ruta}
-                  onChange={(e) => setForm({ ...form, ruta: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
-                  placeholder="Ruta a documento fiscal" />
-              </div>
-            </div>
-          </div>
+        {texto('razon_Social', 'Razón social', 100, true)}
+        {texto('nombre_Comercial', 'Nombre comercial', 100)}
+        {texto('actividad_Comercial', 'Actividad comercial', 100)}
+        {texto('direccion', 'Dirección', 100)}
+        {texto('telefono', 'Teléfono', 10, false, 'tel')}
+        {texto('telefono2', 'Teléfono 2', 10, false, 'tel')}
+        {texto('email', 'Correo electrónico', 50, false, 'email')}
+      </fieldset>
+      <fieldset data-pestana="1" className={pestana === 1 ? 'grid gap-2 md:grid-cols-2 lg:grid-cols-3' : 'hidden'} disabled={guardando}>
+        {lista('tipo_BS', 'Tipo de gasto 606', numeradas(tipos606))}
+        {lista('comprobante', 'Comprobante', comprobantes)}
+        {lista('prefijo', 'Prefijo', numeradas(['NCF normal', 'NCF electrónico'], 0))}
+        {lista('retencion_ITBIS', 'Retención ITBIS', [sinRetencion, ...cat.retencionesItbis])}
+        {lista('retencion_ISR', 'Retención ISR', [sinRetencion, ...cat.retencionesIsr])}
+        {lista('iddepartamento', 'Departamento', cat.departamentos)}
+        {lista('idtermino', 'Término de pago', cat.terminos)}
+        {lista('forma_Pago', 'Forma de pago', numeradas(['Seleccione', 'Efectivo', 'Cheque', 'Transferencia', 'Tarjeta de crédito'], 0))}
+        {lista('bienes', 'Clase de proveedor', [{ id: 'true', nombre: 'Bienes' }, { id: 'false', nombre: 'Servicios' }],
+          valor => cambio('bienes', valor === 'true'))}
+        <label><input type="checkbox" checked={form.gravado} onChange={e => cambio('gravado', e.target.checked)} /> Gravado</label>
+        <label><input type="checkbox" checked={form.relacionada} onChange={e => cambio('relacionada', e.target.checked)} /> Parte relacionada</label>
+      </fieldset>
+      <fieldset data-pestana="2" className={pestana === 2 ? 'grid gap-2 md:grid-cols-2 lg:grid-cols-3' : 'hidden'} disabled={guardando}>
+        <Cuenta titulo="Cuenta de gasto" valor={form.num_Cuenta ?? ''} cambiar={v => cambio('num_Cuenta', v)} />
+        <Cuenta titulo="Cuenta por pagar" valor={form.cuenta_CxP ?? ''} cambiar={v => cambio('cuenta_CxP', v)} />
+        <Cuenta titulo="Cuenta prima CxP" valor={form.cuenta_Prima ?? ''} cambiar={v => cambio('cuenta_Prima', v)} />
+        {lista('idmoneda', 'Moneda', cat.monedas, valor => {
+          const idmoneda = Number(valor);
+          setForm(f => ({ ...f, idmoneda, tasa: idmoneda === 1 ? 1 : cat.monedas.find(m => m.id === valor)?.tasa ?? null }));
+        })}
+        {numero('tasa', 'Tasa de cambio', form.idmoneda === 1)}
+        {numero('limite', 'Límite de crédito')}
+        {numero('balance', 'Balance inicial', !editable)}
+        <label>Fecha inicial<input className={estilo} type="date" value={form.fecha1 ?? ''}
+          disabled={!!id} required={!id} onChange={e => cambio('fecha1', e.target.value)} /></label>
+        {!editable && <p className="text-sm text-slate-600">El balance inicial está bloqueado por su historial contable.</p>}
+      </fieldset>
+      {error && <p role="alert" className="rounded-lg border-l-4 border-red-500 bg-red-50 p-2 text-xs text-red-700">{error}</p>}
+      <div className="flex gap-3">
+        <button type="submit" disabled={guardando || consultando} className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+          {guardando ? 'Guardando…' : 'Guardar'}
+        </button>
+        <Link className="rounded-lg border border-gray-200 px-4 py-2 text-xs font-semibold text-gray-700" to="/proveedores">Cancelar</Link>
+      </div>
         </form>
       </div>
     </div>
-  );
+  </main>;
 }

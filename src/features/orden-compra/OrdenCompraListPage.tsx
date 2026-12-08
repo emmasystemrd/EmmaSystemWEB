@@ -39,7 +39,7 @@ export default function OrdenCompraListPage() {
     return allOrdenCompras.filter(oc =>
       oc.codigo.toLowerCase().includes(term) ||
       oc.proveedor_razon_social.toLowerCase().includes(term) ||
-      oc.tipo_comprobante.toLowerCase().includes(term)
+      oc.proveedor_num_documento.toLowerCase().includes(term)
     );
   }, [searchTerm, allOrdenCompras]);
 

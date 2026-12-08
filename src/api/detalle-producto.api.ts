@@ -3,13 +3,16 @@ import apiClient from './client';
 export interface DetalleProductoDto {
   iddetalle: number;
   idarticulo: number;
-  codigo_barra: string;
+  codigo_barra?: string;
+  codigoBarra?: string;
+  balanceInicial?: number;
   nombre: string; // Nombre de la presentación (ej: "Mayor", "Detalle")
   idmedida: number;
   unidades: number;
   costo: number;
   margen: number;
   precio: number;
+  precioMinimo?: number | null;
   existencia: number;
   medida_nombre?: string;
 }
@@ -23,6 +26,7 @@ export interface DetalleProductoSaveDto {
   costo: number;
   margen: number;
   precio: number;
+  precioMinimo?: number | null;
   existencia:number;
 }
 

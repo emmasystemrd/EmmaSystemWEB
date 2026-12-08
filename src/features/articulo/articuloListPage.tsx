@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { articuloApi, type ArticuloDto } from '../../api/articulo.api';
 
@@ -9,6 +9,7 @@ export default function ArticuloListPage() {
 
   const [allArticulos, setAllArticulos] = useState<ArticuloDto[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [column, setColumn] = useState('Producto');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -17,36 +18,32 @@ export default function ArticuloListPage() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    const loadArticulos = async () => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
       setLoading(true);
+      setError('');
       try {
-        const { data } = await articuloApi.getAll();
-        setAllArticulos(data);
-      } catch (err: any) {
-        console.error('Error al cargar productos:', err);
-        setError('No se pudieron cargar los productos');
+        const query = searchTerm.trim();
+        const { data } = query
+          ? await articuloApi.searchProducts(query, column)
+          : await articuloApi.getAll();
+        if (active) setAllArticulos(data);
+      } catch {
+        if (active) setError('No se pudieron cargar los productos');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
     };
-    loadArticulos();
-  }, []);
+  }, [searchTerm, column]);
 
-  // Filtrado client-side
-  const articulosFiltrados = useMemo(() => {
-    if (!searchTerm.trim()) return allArticulos;
-    const term = searchTerm.toLowerCase();
-    return allArticulos.filter(a =>
-      a.codigo.toLowerCase().includes(term) ||
-      a.nombre.toLowerCase().includes(term) ||
-      a.descripcion?.toLowerCase().includes(term)
-    );
-  }, [searchTerm, allArticulos]);
-
-  // Resetear página cuando cambia búsqueda o tamaño
+  const articulosFiltrados = allArticulos;
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, pageSize]);
+  }, [searchTerm, column, pageSize]);
 
   // Paginación
   const totalPages = Math.max(1, Math.ceil(articulosFiltrados.length / pageSize));
@@ -144,9 +141,14 @@ export default function ArticuloListPage() {
               <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
+              <select aria-label="Buscar por" value={column} onChange={e => setColumn(e.target.value)}>
+                {['Código', 'Producto', 'Descripción', 'Categoría', 'Medida', 'Ubicación'].map(field =>
+                  <option key={field}>{field}</option>
+                )}
+              </select>
               <input
                 type="text"
-                placeholder="Buscar por código, nombre o descripción..."
+                placeholder="Buscar productos" maxLength={50}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-9 pr-8 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"

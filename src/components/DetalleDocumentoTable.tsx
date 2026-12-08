@@ -14,6 +14,7 @@ interface DetalleDocumentoTableProps {
   detalles: DetalleDocumentoDto[];
   onDetailsChange: (detalles: DetalleDocumentoDto[]) => void;
   onEliminar?: (idDetalle: number) => void;
+  tasaConversionCatalogo?: number;
   titulo?: string;                        // Título personalizable
   color?: 'emerald' | 'orange' | 'blue' | 'purple'; // Color del tema
 }
@@ -70,6 +71,7 @@ export default function DetalleDocumentoTable({
   detalles, 
   onDetailsChange,
   onEliminar,
+  tasaConversionCatalogo = 1,
   titulo,
 }: DetalleDocumentoTableProps) {
   
@@ -148,6 +150,14 @@ const handleArticuloSelect = async (articulo: ArticuloVentaDto) => {
     console.warn('No se pudieron cargar medidas:', err);
   }
 
+  if (tipoDocumento === 'venta' && !iddetalleDefault) {
+    window.alert('Selecciona un artículo con una presentación y un precio válidos.');
+    return;
+  }
+
+  if (tasaConversionCatalogo !== 1) {
+    precioDefault = Number((precioDefault / tasaConversionCatalogo).toFixed(2));
+  }
   const subtotal = precioDefault;
   const montoItbis = subtotal * tasaItbis;
   
@@ -205,7 +215,7 @@ detActual.medida = medidaInfo.nombre || detActual.medida;
         const resultado = data[0];
         detActual.iddetalle_Producto = resultado.iddetalle;
         
-        const precioNuevo = parseFloat(resultado.precio.toFixed(2));
+        const precioNuevo = Number((resultado.precio / tasaConversionCatalogo).toFixed(2));
         detActual.precio_Venta1 = precioNuevo;
         
         const cantidad = detActual.cantidad ?? 0;

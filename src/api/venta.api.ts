@@ -5,6 +5,8 @@ import apiClient from './client';
 // ═══════════════════════════════════════════════════════════════
 
 export interface VentaListadoDto {
+  idmoneda?: number;
+  moneda?: string | null;
   idventa1: number;
   idcliente: number;
   nombre_Cliente: string;
@@ -37,6 +39,8 @@ export interface VentaPendienteDto {
 }
 
 export interface VentaDetalleDto {
+  idmoneda: number;
+  tasa: number | null;
   idventa: number;
   idcliente: number;
   nombre_Cliente: string;
@@ -44,6 +48,7 @@ export interface VentaDetalleDto {
   contado: string;
   tipo: string;
   ncf: string;
+  no_Orden?: string;
   idtermino: number;
   tipo_Ingreso: number;
   subtotal: number;
@@ -74,6 +79,9 @@ export interface VentaDetalleItemDto {
   precio_venta1: number;
   p_itbis: number;
   descuento: number;
+  desc_Producto?: number;
+  monto_Descuento?: number;
+  idArticuloOriginal?: number;
   valor: number;
   itbis: number;
   presentaciones?: ProductoDetalleDto[]; // ← Agregar este campo
@@ -101,13 +109,38 @@ export interface NcfSecuenciaDto {
 }
 
 // ✅ DTO ACTUALIZADO: Ahora incluye detalles
+export interface VentaCobroDto {
+  efectivo: number;
+  cheque: number;
+  banco_Ck: number | null;
+  num_Ck: string;
+  transferencia: number;
+  banco_Transf: number | null;
+  ref_Transf: string;
+  tarjeta: number;
+  tipo_Tarjeta: number | null;
+  ref_Tarjeta: string;
+  retencion_ITBIS: number;
+  retencion_ISR: number;
+  idretencion_ITBIS: number | null;
+  idretencion_ISR: number | null;
+  tasaRetencionITBIS: number;
+  tasaRetencionISR: number;
+  devuelta: number;
+}
+
 export interface VentaSaveDto {
+  cobro?: VentaCobroDto;
+  idAvance?: number;
   fecha: string;
+  idmoneda?: number;
+  tasa?: number | null;
   idcliente: number;
   nombre_Cliente: string;
   contado: string;
   tipo: string;
   ncf: string;
+  no_Orden?: string;
   idtermino: number;
   tipo_Ingreso: number;
   subtotal: number;
@@ -128,6 +161,9 @@ export interface VentaSaveDto {
 }
 
 export interface VentaPagoDto {
+  idmoneda?: number | null;
+  moneda?: string | null;
+  tasa?: number | null;
   efectivo:number;
   cheque:number;  
   banco_Ck:number;
@@ -152,6 +188,9 @@ export interface VentaPagoDto {
 
 export interface FacturaReporteDto {
   idventa1: number;
+  idmoneda?: number;
+  moneda?: string | null;
+  tasa?: number | null;
   contado: string;
   tipo: string;
   ncf: string;
@@ -212,6 +251,11 @@ export const ventaApi = {
   getAll: () =>
     apiClient.get<VentaListadoDto[]>(`/venta/listado`),
 
+
+  getMonedas: () => apiClient.get<{ idmoneda: number; nombre: string; abreviatura: string }[]>('/venta/monedas'),
+  getTasaMoneda: (idMoneda: number, fecha: string) =>
+    apiClient.get<{ tasa: number | null }>(`/venta/monedas/${idMoneda}/tasa`, { params: { fecha } }),
+
   getPendientes: (idEmpresa: number) =>
     apiClient.get<VentaPendienteDto[]>(`/venta/pendientes?Idempresa=${idEmpresa}`),
 
@@ -242,6 +286,8 @@ export const ventaApi = {
     ),
 
   // ═══ CRUD ═══
+  getConfiguracionItbis: () => apiClient.get<{ incluido: boolean }>('/venta/configuracion-itbis'),
+
   create: (data: VentaSaveDto, idEmpresa: number) =>
     apiClient.post<number>(`/venta?Idempresa=${idEmpresa}`, data),
 
@@ -318,6 +364,8 @@ firmarYEnviarEcf: (idVenta: number, ambiente: number) =>
   }>(
     `/venta/${idVenta}/firmar-enviar?ambiente=${ambiente}`
   ),
+sincronizarEstadoEcf: (idVenta: number) =>
+  apiClient.post<{ estadoEcf: string; codigo?: string; mensaje?: string }>(`/venta/${idVenta}/sincronizar-estado-ecf`),
 consultarEstadosEcf: (ncfs: string[]) =>
   apiClient.post<Record<string, string>>('/venta/ecf/estados', ncfs),
 // Agregar esta función
@@ -328,6 +376,8 @@ obtenerDatosEcf: (ncf: string) =>
     fechaFirma: string | null;
     ambiente: number;
     estadoEcf: string | null;
+    montoTotal: number | null;
+    tieneResumen: boolean;
   }>(`/venta/${ncf}/ecf-datos`),
 
   // Agregar dentro del objeto ventaApi:

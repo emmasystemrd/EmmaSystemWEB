@@ -1,6 +1,7 @@
+import { createPortal } from 'react-dom';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { cobroApi, type CobroListadoDto } from '../../api/cobro.api';
+import { cobroApi, type CobroListadoDto, type CobroReciboDto } from '../../api/cobro.api';
 //import { useAuthStore } from '../../store/authStore';
 
 type VistaMode = 'normales' | 'avances';
@@ -8,6 +9,12 @@ type VistaMode = 'normales' | 'avances';
 // ═══ Constantes de paginación ═══
 const PAGE_SIZES = [10, 25, 50, 100];
 const DEFAULT_PAGE_SIZE = 25;
+const FILTROS_INICIALES = { fecha1: '', fecha2: '', texto: '', columna: 'cl.Razon_Social' };
+
+function monedaRecibo(monto: number, moneda: string | null) {
+  const valor = monto.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return moneda ? `${moneda === 'DOP' ? 'RD$' : moneda} ${valor}` : valor;
+}
 
 export default function CobroListPage() {
   //const { user } = useAuthStore();
@@ -27,12 +34,10 @@ export default function CobroListPage() {
   const [totalPages, setTotalPages] = useState(0);
 
   // ═══ Estados de filtros ═══
-  const [filters, setFilters] = useState({
-    fecha1: '',
-    fecha2: '',
-    texto: '',
-    columna: 'cl.Razon_Social',
-  });
+  const [filters, setFilters] = useState(FILTROS_INICIALES);
+  const [filtrosAplicados, setFiltrosAplicados] = useState(FILTROS_INICIALES);
+  const [recibo, setRecibo] = useState<CobroReciboDto | null>(null);
+  const [cargandoRecibo, setCargandoRecibo] = useState(false);
 
   // ═══ Calcular totales de páginas ═══
   useEffect(() => {
@@ -40,44 +45,73 @@ export default function CobroListPage() {
   }, [totalItems, pageSize]);
 
   // ═══ Cargar datos ═══
-    const cargarDatos = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const searchParams = {
-  columna: filters.columna,
-  // Solo activamos el filtro de fecha si el usuario escribió algo en los campos
-  isFecha: !!(filters.fecha1 && filters.fecha2), 
-  // Si están vacíos, enviamos undefined (o null) para que el backend traiga TODO, 
-  // o para que el backend aplique su propia lógica de fecha por defecto.
-  fecha1: filters.fecha1 || undefined, 
-  fecha2: filters.fecha2 || undefined,
-  texto: filters.texto.trim(),
-  adjunto: 0,
-};
-     let response;
-      if (vista === 'normales') {
-        response = await cobroApi.search(searchParams);
-      } else {
-        response = await cobroApi.searchAvances(searchParams);
-      }
+  useEffect(() => {
+    let vigente = true;
 
-      // La API devuelve directamente un array de CobroListadoDto
-      const data = response.data;
-      
-      if (Array.isArray(data)) {
+    const cargarDatos = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const { fecha1, fecha2, texto, columna } = filtrosAplicados;
+        const params = {
+          columna,
+          isFecha: Boolean(fecha1 && fecha2),
+          fecha1: fecha1 || undefined,
+          fecha2: fecha2 || undefined,
+          texto: texto.trim(),
+          adjunto: 0,
+        };
+        const { data } = vista === 'normales'
+          ? await cobroApi.search(params)
+          : await cobroApi.searchAvances(params);
+        if (!vigente) return;
         setCobros(data);
         setTotalItems(data.length);
-      } else {
-        // Fallback por si la respuesta viene en un formato inesperado
+      } catch {
+        if (!vigente) return;
         setCobros([]);
         setTotalItems(0);
+        setError('Error al consultar los cobros.');
+      } finally {
+        if (vigente) setLoading(false);
       }
-    } catch (err: any) {
-      console.error('⌛ Error al cargar cobros:', err);
-      setError(err.response?.data?.message || 'Error al cargar los cobros');
+    };
+
+    void cargarDatos();
+    return () => { vigente = false; };
+  }, [vista, filtrosAplicados]);
+
+  const [anulando, setAnulando] = useState(false);
+  const [anchoRecibo, setAnchoRecibo] = useState<'carta' | '80mm'>('carta');
+
+  const anularCobro = async (cobro: CobroListadoDto) => {
+    if (anulando || !window.confirm(`¿Desea anular el recibo ${cobro.codigo}?`)) return;
+    setAnulando(true);
+    setError('');
+    try {
+      await cobroApi.delete(cobro.idcobro);
+      setCurrentPage(1);
+      setFiltrosAplicados(actuales => ({ ...actuales }));
+    } catch (error) {
+      const respuesta = error as { response?: { status?: number; data?: { message?: string } } };
+      setError(respuesta.response?.status === 403
+        ? 'No tiene permiso para anular este recibo.'
+        : respuesta.response?.data?.message || 'No se pudo anular el recibo.');
     } finally {
-      setLoading(false);
+      setAnulando(false);
+    }
+  };
+
+  const abrirRecibo = async (id: number) => {
+    setCargandoRecibo(true);
+    setError('');
+    try {
+      const { data } = await cobroApi.getRecibo(id);
+      setRecibo(data);
+    } catch {
+      setError('No se pudo abrir el recibo de cobro.');
+    } finally {
+      setCargandoRecibo(false);
     }
   };
 
@@ -113,18 +147,18 @@ export default function CobroListPage() {
   // ═══ Handlers de búsqueda y filtros ═══
   const handleSearch = () => {
     setCurrentPage(1);
-    cargarDatos();
+    setFiltrosAplicados({ ...filters });
   };
 
   const handleClearFilters = () => {
-    setFilters({
-      fecha1: '',
-      fecha2: '',
-      texto: '',
-      columna: 'cl.Razon_Social',
-    });
+    setFilters(FILTROS_INICIALES);
     setCurrentPage(1);
-    setTimeout(() => cargarDatos(), 0);
+    setFiltrosAplicados({ ...FILTROS_INICIALES });
+  };
+
+  const cambiarVista = (nuevaVista: VistaMode) => {
+    setCurrentPage(1);
+    setVista(nuevaVista);
   };
 
   const handlePageSizeChange = (newSize: number) => {
@@ -170,6 +204,62 @@ export default function CobroListPage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 py-2 px-3">
+      {recibo && createPortal(
+        <div id="cobro-recibo" role="dialog" aria-modal="true" aria-labelledby="cobro-recibo-titulo"
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/50 p-4">
+          <style>{`@media print {
+            body > :not(#cobro-recibo), #cobro-recibo .recibo-acciones { display: none !important; }
+            #cobro-recibo { position: static; background: white; overflow: visible; padding: 0; }
+            #cobro-recibo article[data-formato="80mm"] { max-width: 76mm; padding: 2mm; font-size: 10pt; }
+          }`}</style>
+          <article data-formato={anchoRecibo} className="mx-auto max-w-2xl rounded-lg bg-white p-6 text-gray-900">
+            <div className="recibo-acciones mb-4 flex flex-wrap items-center justify-end gap-3">
+              <label>
+                Formato
+                <select className="ml-2 rounded border p-2" value={anchoRecibo}
+                  onChange={event => setAnchoRecibo(event.target.value === '80mm' ? '80mm' : 'carta')}>
+                  <option value="carta">Carta</option>
+                  <option value="80mm">Térmico 80 mm</option>
+                </select>
+              </label>
+              <button type="button" autoFocus onClick={() => setRecibo(null)} className="rounded border px-3 py-2">Cerrar</button>
+              <button type="button" onClick={() => window.print()} className="rounded bg-emerald-800 px-3 py-2 text-white">Imprimir</button>
+            </div>
+            <h2 id="cobro-recibo-titulo" className="text-xl font-bold">Recibo {recibo.codigo}</h2>
+            <p>{formatDate(recibo.fecha)} · {recibo.cliente}</p>
+            {recibo.no_Cuota > 0 && <p>Cuota {recibo.no_Cuota}</p>}
+            {recibo.estado && recibo.estado !== 'A' && <p>Estado: {recibo.estado}</p>}
+            {recibo.tasa != null && <p>Tasa registrada: {recibo.tasa.toLocaleString('es-DO')}</p>}
+            <dl className="my-4 space-y-1">
+              {([
+                ['Efectivo', recibo.efectivo],
+                ['Cheque', recibo.cheque],
+                ['Transferencia', recibo.transferencia],
+                ['Tarjeta', recibo.tarjeta],
+                ['Devuelta', recibo.devuelta],
+              ] as const).filter(([, monto]) => monto !== 0).map(([nombre, monto]) => (
+                <div className="flex justify-between" key={nombre}>
+                  <dt>{nombre}{nombre === 'Transferencia' && recibo.referencia ? ` · Ref. ${recibo.referencia}` : ''}</dt>
+                  <dd>{monedaRecibo(monto, recibo.moneda)}</dd>
+                </div>
+              ))}
+              <div className="flex justify-between border-t pt-2 font-bold">
+                <dt>Total recibido</dt><dd>{monedaRecibo(recibo.totalRecibido, recibo.moneda)}</dd>
+              </div>
+            </dl>
+            {!!recibo.detalles.length && (
+              <table className="w-full text-sm">
+                <thead><tr><th className="text-left">Documento</th><th className="text-right">Monto aplicado</th></tr></thead>
+                <tbody>{recibo.detalles.map((detalle, index) => (
+                  <tr className="border-t" key={`${detalle.iddocumento}-${index}`}>
+                    <td>{detalle.factura || `#${detalle.iddocumento}`}</td>
+                    <td className="text-right">{monedaRecibo(detalle.monto, detalle.moneda)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </article>
+        </div>, document.body)}
       <div className="max-w-7xl mx-auto space-y-3">
 
         {/* ═══ HEADER ═══ */}
@@ -315,7 +405,7 @@ export default function CobroListPage() {
           <div className="border-b border-gray-100 px-4 flex items-center justify-between flex-wrap gap-2">
             <div className="flex gap-2">
               <button
-                onClick={() => setVista('normales')}
+                onClick={() => cambiarVista('normales')}
                 className={`py-3 px-5 text-xs font-bold border-b-2 transition-all ${
                   vista === 'normales'
                     ? 'border-emerald-500 text-emerald-600 bg-emerald-50'
@@ -328,7 +418,7 @@ export default function CobroListPage() {
                 </span>
               </button>
               <button
-                onClick={() => setVista('avances')}
+                onClick={() => cambiarVista('avances')}
                 className={`py-3 px-5 text-xs font-bold border-b-2 transition-all ${
                   vista === 'avances'
                     ? 'border-orange-500 text-orange-600 bg-orange-50'
@@ -399,7 +489,7 @@ export default function CobroListPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {cobros.map((c, idx) => (
+                    {cobros.slice((currentPage - 1) * pageSize, rangoFin).map((c, idx) => (
                       <tr
                         key={c.idcobro}
                         className={`hover:bg-emerald-50 transition-colors ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}
@@ -418,18 +508,33 @@ export default function CobroListPage() {
                         <td className="px-3 py-3">
                           <div className="flex justify-center gap-1">
                             <button
-                              onClick={() => navigate(`/cobros/${c.idcobro}/editar`)}
+                              onClick={() => navigate(`/clientes/cobros/${c.idcobro}/editar`)}
                               className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded transition-colors"
                               title="Editar"
                             >
                               ✏️
                             </button>
+                            {vista === 'avances' && c.pendiente > 0 && (
+                              <button type="button" className="rounded bg-emerald-50 p-1.5 text-emerald-800"
+                                onClick={() => navigate(`/clientes/cobros/nuevo?avanceId=${c.idcobro}`)}>
+                                Aplicar
+                              </button>
+                            )}
                             <button
-                              onClick={() => navigate(`/cobros/${c.idcobro}/imprimir`)}
+                              disabled={cargandoRecibo}
+                              onClick={() => void abrirRecibo(c.idcobro)}
                               className="p-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded transition-colors"
                               title="Imprimir"
                             >
                               🖨️
+                            </button>
+                            <button
+                              type="button"
+                              disabled={anulando}
+                              onClick={() => void anularCobro(c)}
+                              className="rounded bg-red-50 p-1.5 text-red-700 hover:bg-red-100"
+                            >
+                              Anular
                             </button>
                           </div>
                         </td>
